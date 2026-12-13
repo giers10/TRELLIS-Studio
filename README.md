@@ -7,7 +7,7 @@
   <a href="https://github.com/sponsors/yoslo59"><img src="docs/sponsor-button.png" width="320" alt="Sponsor development and help keep TRELLIS Studio free"></a>
 </p>
 
-<p align="center"><a id="product-demo"></a><a id="30-second-demo"></a><strong>One Image</strong> · 1:49 · Turn on sound for the English narration.</p>
+<p align="center"><a id="product-demo"></a><a id="30-second-demo"></a><strong>One Image</strong> · 1:49 · <a href="https://www.youtube.com/watch?v=xMg7co4HIB0">Watch on YouTube</a> · Turn on sound for the English narration.</p>
 
 https://github.com/user-attachments/assets/266261f9-b78b-4969-8b31-f5d90c2949d2
 
