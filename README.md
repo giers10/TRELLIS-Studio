@@ -7,7 +7,13 @@
   <a href="https://github.com/sponsors/yoslo59"><img src="docs/sponsor-button.png" width="320" alt="Sponsor development and help keep TRELLIS Studio free"></a>
 </p>
 
-![TRELLIS Studio Create workspace with a textured radio workstation in the PBR viewer](docs/screenshots/studio-3d.jpg)
+<p align="center"><a id="product-demo"></a><a id="30-second-demo"></a><strong>One Image</strong> · 1:49 · Turn on sound for the English narration.</p>
+
+https://github.com/user-attachments/assets/266261f9-b78b-4969-8b31-f5d90c2949d2
+
+See how TRELLIS Studio 3.22 generates new views and a clay reference from a single image. Follow the workflow graph, compare clay, wireframe and textured models, then see Mara go from rigging to a NEON BREACH chase rendered in Blender.
+
+[Download the film with optional English captions (1080p MP4, 45 MB)](docs/demo/studio-overview.mp4?raw=true&v=3.22)
 
 Generate textured characters, props and architecture. Refine materials and geometry, rig humanoids and creatures, then export to Blender, Unity or Unreal Engine. TRELLIS Studio is an independent community application built around **Microsoft TRELLIS.2** and **UniRig**. The Studio code is [MIT licensed](LICENSE).
 
@@ -18,18 +24,6 @@ Generate textured characters, props and architecture. Refine materials and geome
 - Choose from twelve consistently named profiles. The three Pixal3D entries use their earlier native workflows again; the Pixal3D ComfyUI adaptations are deferred. Existing jobs keep their recipes and outputs.
 
 [3.22.0 release notes](docs/RELEASE_3.22.0.md) · [Clay reference workflow](docs/IMAGE_CLAY.md) · [Generate and review views](docs/IMAGE_VIEWS.md) · [Generation profile reference](docs/NATIVE_PROFILES.md)
-
-<a id="30-second-demo"></a>
-
-## Product demo
-
-**One Image** · 1:49 · Turn on sound for the English narration.
-
-https://github.com/user-attachments/assets/266261f9-b78b-4969-8b31-f5d90c2949d2
-
-See how TRELLIS Studio 3.22 generates new views and a clay reference from a single image. Follow the workflow graph, compare clay, wireframe and textured models, then see Mara go from rigging to a NEON BREACH chase rendered in Blender.
-
-[Download the film with optional English captions (1080p MP4, 45 MB)](docs/demo/studio-overview.mp4?raw=true&v=3.22)
 
 ## Get started
 
