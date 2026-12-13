@@ -23,11 +23,13 @@ Generate textured characters, props and architecture. Refine materials and geome
 
 ## Product demo
 
-[![Watch One Image, the TRELLIS Studio 3.22 product film (1:49)](docs/demo/studio-overview.webp)](docs/demo/studio-overview.mp4?raw=true)
+**One Image** · 1:49 · Turn on sound for the English narration.
 
-**One Image** shows how to generate new views and a clay reference from a single image in TRELLIS Studio 3.22. Follow the workflow graph, compare clay, wireframe and textured models, then see Mara go from rigging to a NEON BREACH chase rendered in Blender.
+https://github.com/user-attachments/assets/266261f9-b78b-4969-8b31-f5d90c2949d2
 
-[Watch or download the film (1:49, 1080p MP4)](docs/demo/studio-overview.mp4?raw=true) · English narration and optional English captions.
+See how TRELLIS Studio 3.22 generates new views and a clay reference from a single image. Follow the workflow graph, compare clay, wireframe and textured models, then see Mara go from rigging to a NEON BREACH chase rendered in Blender.
+
+[Download the film with optional English captions (1080p MP4, 45 MB)](docs/demo/studio-overview.mp4?raw=true&v=3.22)
 
 ## Get started
 
