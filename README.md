@@ -25,6 +25,10 @@ Generate textured characters, props and architecture. Refine materials and geome
 
 [3.22.0 release notes](docs/RELEASE_3.22.0.md) · [Clay reference workflow](docs/IMAGE_CLAY.md) · [Generate and review views](docs/IMAGE_VIEWS.md) · [Generation profile reference](docs/NATIVE_PROFILES.md)
 
+## Studio interface
+
+![TRELLIS Studio showing the Image to 3D settings alongside a textured radio workstation in the 3D preview](docs/screenshots/studio-3d.jpg)
+
 ## Get started
 
 1. Download Windows Setup and verify the unsigned executable against `SHA256SUMS.txt`. [Latest release](https://github.com/yoslo59/TRELLIS-Studio/releases/latest)
