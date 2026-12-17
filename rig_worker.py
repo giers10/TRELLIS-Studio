@@ -147,7 +147,11 @@ try:
         phase = 'UniRig'
         status('running','Starting UniRig',5)
         (work / 'creature-error.json').unlink(missing_ok=True)
-        command=[*WSL,'setsid','--wait','bash',linux_path((ROOT/'UniRig'/'run-model.sh').resolve()),linux_path(JOB)]
+        if sys.platform == 'darwin':
+            from mac_unirig import command_for_job
+            command = command_for_job(JOB)
+        else:
+            command=[*WSL,'setsid','--wait','bash',linux_path((ROOT/'UniRig'/'run-model.sh').resolve()),linux_path(JOB)]
         subprocess.run(command,stdout=sys.stdout,stderr=subprocess.STDOUT,check=True,timeout=2400,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if creature_phase == 'draft':
             from creature_rig_detection import complete_predicted_centaur, normalize_predicted_wings

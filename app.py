@@ -405,10 +405,14 @@ def status():
 
 @app.get('/api/components')
 def components():
-    try: runtime=json.loads((ROOT/'logs'/'components.json').read_text(encoding='utf-8-sig'))
-    except (OSError,ValueError): runtime={}
     blender=bool(find_blender())
-    unirig=runtime.get('unirig',{'ready':False,'message':'Run Open TRELLIS.cmd to check UniRig.'})
+    if sys.platform == 'darwin':
+        from mac_unirig import availability
+        unirig = availability()
+    else:
+        try: runtime=json.loads((ROOT/'logs'/'components.json').read_text(encoding='utf-8-sig'))
+        except (OSError,ValueError): runtime={}
+        unirig=runtime.get('unirig',{'ready':False,'message':'Run Open TRELLIS.cmd to check UniRig.'})
     if message := guided_install_failure('unirig', runtime_ready=unirig.get('ready') is True,
                                          runtime_reason=unirig.get('message', '')):
         unirig=dict(ready=False,message=message)
@@ -433,7 +437,12 @@ def installation_observations():
     for profile_id in PROFILE_OPTIONS:
         observe(profile_id, lambda key=profile_id: workflow_capability(key, texture_method='ultratex'), 'available')
     try:
-        cached = json.loads((ROOT/'logs/components.json').read_text(encoding='utf-8-sig')).get('unirig', {})
+        import sys
+        if sys.platform == 'darwin':
+            from mac_unirig import availability
+            cached = availability()
+        else:
+            cached = json.loads((ROOT/'logs/components.json').read_text(encoding='utf-8-sig')).get('unirig', {})
         if type(cached.get('ready')) is bool:
             observations['unirig'] = dict(ready=cached['ready'], reason=cached.get('message', ''))
     except (OSError, ValueError, AttributeError):
@@ -596,7 +605,11 @@ async def rig_model(identifier: str, request: Request):
             raise HTTPException(409, 'Open the original unrigged model to create this rig.')
         if skinned and options.get('landmarks'):
             raise HTTPException(409, 'This model already has a skeleton. Landmark placement requires an unrigged copy.')
-        if not components()['unirig'].get('ready') or not find_blender():
+        rig_status = components()['unirig']
+        if not rig_status.get('ready') or not find_blender():
+            if sys.platform == 'darwin':
+                raise HTTPException(503, rig_status['message'] if not rig_status.get('ready')
+                                    else 'Configure TRELLIS_BLENDER before rigging.')
             raise HTTPException(503, 'UniRig or Blender is unavailable. Run Open TRELLIS.cmd and check its diagnostic log.')
         destination = OUTPUT / uuid.uuid4().hex
         source_settings = record['settings']
