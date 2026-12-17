@@ -8,9 +8,15 @@ import bpy, json, math, sys
 from mathutils import Vector, Quaternion
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from retarget_motions import author as author_natural_motions
-from studio_import import blender_animation_source, rewrite_animation_names
+from studio_import import blender_animation_source, rewrite_animation_names, validate_glb
 
 def export_result(job, arm, meshes, preserved_names, result, *, save_blender=True):
+    # Restore native vertices before each GLB export to avoid accumulating
+    # bind-pose roundoff with every added motion.
+    native = job / 'requad-source.blend'
+    if native.is_file():
+        from mac_quad_restore import restore_quads
+        result['quads'] = restore_quads(bpy.context.scene, native)
     bpy.ops.object.select_all(action='DESELECT')
     for obj in [arm, *meshes]:
         obj.select_set(True)
@@ -25,10 +31,21 @@ def export_result(job, arm, meshes, preserved_names, result, *, save_blender=Tru
     if 'FINISHED' not in bpy.ops.export_scene.gltf(**{k:v for k,v in args.items() if k in supported}):
         raise ValueError('Exporting the animated model failed.')
     rewrite_animation_names(output, output, preserved_names)
+    if native.is_file():
+        # Restoring native faces can change the tessellation and UV splits
+        # relative to the intermediate rig imported by Blender.
+        glb = validate_glb(output)
+        surfaces = [p for mesh in glb['meshes'] for p in mesh['primitives'] if p.get('mode', 4) == 4]
+        result['vertices'] = sum(glb['accessors'][p['attributes']['POSITION']]['count'] for p in surfaces)
+        result['triangles'] = sum(glb['accessors'][p.get('indices', p['attributes']['POSITION'])]['count'] // 3
+                                  for p in surfaces)
     for action in bpy.data.actions:
         if action.name in preserved_names:
             action['studio_original_clip_name'] = preserved_names[action.name]
     if save_blender:
+        if settings.get('surface_cleanup') and not native.is_file():
+            from mac_metal_seams import join_seams
+            join_seams(meshes)
         bpy.ops.file.pack_all()
         bpy.context.preferences.filepaths.save_version = 0
         bpy.ops.wm.save_as_mainfile(filepath=str(job / 'model.blend'))
@@ -44,6 +61,8 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 import_source = work/'blender-input.glb'
 preserved_names = blender_animation_source(work/'rigged.glb', import_source)
 import_args = dict(filepath=str(import_source))
+if settings.get('surface_cleanup') and not (job/'requad-source.blend').is_file():
+    import_args['merge_vertices'] = True
 if creature and 'disable_bone_shape' in bpy.ops.import_scene.gltf.get_rna_type().properties.keys():
     import_args['disable_bone_shape'] = True
 bpy.ops.import_scene.gltf(**import_args)
@@ -144,6 +163,12 @@ try:
 
 except ValueError as error:
     warning=str(error);mapping={}
+
+if not mapping:
+    from mac_humanoid import infer_blender
+    mapping = infer_blender(arm, low, high)
+    if mapping:
+        warning = ''
 
 profile = settings.get('existing_rig_profile')
 if profile is not None:

@@ -1,0 +1,4 @@
+interface:
+  display_name: "TRELLIS Workshop"
+  short_description: "Make local 3D models from images or descriptions"
+  default_prompt: "Use $trellis-workshop to create matching front, left, back and right views of my subject, then turn them into a rigged, textured 3D model on this Mac."

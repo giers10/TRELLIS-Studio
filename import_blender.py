@@ -9,7 +9,9 @@ source = job/settings['original_file']
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.preferences.filepaths.use_scripts_auto_execute = False
 suffix = source.suffix.lower()
-if suffix == '.glb': bpy.ops.import_scene.gltf(filepath=str(source))
+if suffix == '.glb':
+    options = {'merge_vertices':True} if settings.get('metal_uv_seams') else {}
+    bpy.ops.import_scene.gltf(filepath=str(source), **options)
 elif suffix == '.fbx': bpy.ops.import_scene.fbx(filepath=str(source), use_anim=True, use_image_search=False)
 elif suffix == '.obj': bpy.ops.wm.obj_import(filepath=str(source))
 elif suffix == '.stl': bpy.ops.wm.stl_import(filepath=str(source))
@@ -23,6 +25,10 @@ for armature in armatures:armature.data.pose_position='REST'
 bpy.context.view_layer.update()
 meshes = [o for o in scene.objects if o.type == 'MESH' and len(o.data.vertices)]
 if not meshes: raise ValueError('This file contains no mesh.')
+if settings.get('metal_uv_seams'):
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from mac_metal_seams import join_seams
+    join_seams(meshes)
 vertices = sum(len(o.data.vertices) for o in meshes)
 triangles = sum(len(p.vertices)-2 for o in meshes for p in o.data.polygons)
 if not triangles: raise ValueError('This file contains no mesh faces.')

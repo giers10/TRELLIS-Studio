@@ -1,3 +1,7 @@
+> **Mac Workshop branch** · [Build on Apple silicon](mac-workshop/README.md) · [User guide](mac-workshop/USER-GUIDE.md) · [Headless CLI](mac-workshop/trellis-workshop/SKILL.md)
+>
+> This fork combines Tauri, local Metal generation, ReQuad, four-view texture projection and UniRig. The upstream Studio documentation follows below.
+
 <p align="center"><img src="web/trellis-mark.svg" width="64" alt=""></p>
 <h1 align="center">TRELLIS Studio</h1>
 <p align="center"><strong>From reference images to editable 3D assets, on your own machine.</strong></p>

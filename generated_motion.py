@@ -72,7 +72,7 @@ def gltf_rig(data):
     try:local=[local_matrix(n) for n in data['nodes']]
     except (ValueError,TypeError):raise ValueError('The target contains an invalid rest transform.') from None
 
-    def validate_transform(matrix):
+    def validate_transform(matrix, orientation=None):
         if not np.isfinite(matrix).all() or np.max(abs(matrix[3]-[0,0,0,1]))>1e-8:
             raise ValueError('The target contains an invalid affine transform.')
         scales=np.linalg.norm(matrix[:3,:3],axis=0)
@@ -80,7 +80,7 @@ def gltf_rig(data):
             raise ValueError('Zero target scale is not supported.')
         if scales.max()-scales.min()>scales.max()*1e-4:
             raise ValueError('Nonuniform target scale is not supported. Apply the model transforms before transferring animation.')
-        rotation=matrix[:3,:3]/scales
+        rotation=matrix[:3,:3]/scales if orientation is None else orientation
         if np.linalg.det(rotation)<.99999 or np.max(abs(rotation.T@rotation-np.eye(3)))>1e-5:
             raise ValueError('Reflected or sheared target transforms are not supported. Apply the model transforms first.')
 
@@ -91,8 +91,23 @@ def gltf_rig(data):
         return world[i]
     for i in range(len(local)):calc(i)
     order=sorted(range(len(local)),key=lambda i:depth(i,parents))
-    for matrix in world.values():validate_transform(matrix)
-    rotations={i:world[i][:3,:3]/np.linalg.norm(world[i][:3,:3],axis=0) for i in world}
+    # Decomposing Blender edit bones into glTF TRS can leave tiny differences
+    # between unit scale components. A rotated child then appears sheared.
+    # Remove that drift only when composing joint orientations. Keep the
+    # original local/world matrices for binding, translation and scale checks.
+    joints={j for skin in data.get('skins', []) for j in skin.get('joints', [])}
+    axes={}
+    rotations={}
+    for i in order:
+        node=data['nodes'][i]
+        basis=local[i][:3,:3]
+        if i in joints and 'matrix' not in node and 'scale' in node:
+            scale=np.asarray(node['scale'], dtype=float)
+            if np.max(np.abs(scale-1.)) <= 2e-5 and 0 < np.ptp(scale) <= 2e-5:
+                basis=basis/scale
+        axes[i]=axes[parents[i]]@basis if i in parents else basis
+        rotations[i]=axes[i]/np.linalg.norm(axes[i],axis=0)
+        validate_transform(world[i],rotations[i])
     return parents,local,world,rotations,order
 
 

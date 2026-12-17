@@ -1,0 +1,16 @@
+{
+  "repository": "apozz/UniRig-safetensors",
+  "revision": "d0ba4ef9784eee71dd88b47d207f0c2c8f9dd623",
+  "weights": [
+    {
+      "name": "skeleton.safetensors",
+      "bytes": 1440598432,
+      "sha256": "013bc852dec0ab9d5a89ce4be68d0993046f4a61f90ab1e94bdd944cb3ed6003"
+    },
+    {
+      "name": "skin.safetensors",
+      "bytes": 1458123556,
+      "sha256": "e1fafb94b26acb0b6e096e165c650448ea1cd4b04d2e1f23e05611e3998060c9"
+    }
+  ]
+}

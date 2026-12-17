@@ -1,0 +1,95 @@
+/* Image to 3D shares the palette and type scale of the model inspector. */
+#metalDialog {
+  width:min(820px,94vw);max-width:94vw;max-height:94vh;overflow:hidden;padding:0;
+  background:linear-gradient(142deg,#18211f,#101718 64%);color:var(--text);
+  border:1px solid #39473e;box-shadow:0 30px 84px #000b;border-radius:17px;
+  font:13px -apple-system,BlinkMacSystemFont,sans-serif;
+}
+#metalDialog::backdrop {background:#040909bc;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}
+#metalDialog [hidden],#metalStatus [hidden] {display:none!important}
+#metalDialog #metalForm {display:block;padding:0;max-height:calc(94vh - 2px);overflow:auto;margin:0}
+#metalDialog header,#metalDialog footer,.mt-row {display:flex;align-items:center;justify-content:space-between;gap:12px}
+#metalDialog header {padding:22px 24px 18px;border-bottom:1px solid var(--line)}
+#metalDialog h2 {margin:4px 0 0;font-size:24px;line-height:1.15;letter-spacing:-.7px;font-weight:650}
+#metalDialog .eyebrow {color:var(--accent);font:600 10px ui-monospace,Menlo,monospace;letter-spacing:1.15px}
+#metalDialog button {font-size:13px;line-height:1.2}
+#metalDialog #closeMetal {display:grid;place-items:center;width:34px;height:34px;padding:0;border:1px solid var(--line);border-radius:50%}
+#metalDialog .mt-layout {padding:22px 24px;display:grid;grid-template-columns:1.07fr 1fr;gap:26px}
+#metalDialog section {min-width:0;margin:0;padding:0}
+#metalDialog .mt-label,#metalDialog label,#metalDialog .mt-caption {font:580 13px -apple-system,BlinkMacSystemFont,sans-serif;color:var(--text);margin:0}
+#metalDialog .mt-label,#metalDialog .mt-caption {margin-bottom:8px}
+#metalDialog .mt-caption {margin-top:16px}
+#metalDialog small {font-size:11.5px;font-weight:400;color:var(--muted)}
+#metalDialog .mt-slot {position:relative;min-width:0}
+#metalDialog .mt-pick {
+  position:relative;display:grid;place-items:center;cursor:pointer;overflow:hidden;border:1px dashed #516358;
+  border-radius:11px;background:radial-gradient(ellipse at 50% 70%,#1c2a23,#101817);text-align:center;
+}
+#metalDialog .mt-pick:hover,#metalDialog .mt-pick:focus-within,#metalDialog .drag .mt-pick {border-color:var(--accent);background:#223123}
+#metalDialog .mt-pick input {position:absolute;width:100%;height:100%;inset:0;opacity:0;cursor:pointer;z-index:2}
+#metalDialog .mt-pick span {display:flex;flex-direction:column;align-items:center;gap:7px;pointer-events:none}
+#metalDialog .mt-pick svg {width:17px;height:17px;color:#c5deba}
+#metalDialog #mtFront .mt-pick {height:clamp(170px,30vh,270px)}
+#metalDialog #mtFront svg.ui-icon {width:25px;height:25px;color:var(--accent);margin-bottom:4px}
+#metalDialog .mt-pick strong {font-weight:620;font-size:14px}
+#metalDialog .mt-slot img,#metalDialog .mt-badge,#metalDialog .mt-slot.filled span {display:none}
+#metalDialog .filled .mt-pick {border-style:solid;border-color:#48594b}
+#metalDialog .filled img {display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#metalDialog .filled .mt-badge {display:block;position:absolute;bottom:6px;left:6px;background:#0d1414db;padding:3px 6px;border-radius:4px}
+#metalDialog .mt-slot button {position:absolute;right:5px;top:5px;z-index:3;display:grid;place-items:center;padding:0;border-radius:50%;background:#101615df;height:25px;width:25px}
+#metalDialog .mt-slot button svg.ui-icon {width:13px!important;height:13px!important;color:white!important;margin:0!important}
+#metalDialog #mtSides {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#metalDialog #mtSides .mt-pick {height:clamp(64px,9vh,90px);font-size:12px}
+#metalDialog #mtOptions {display:flex;flex-direction:column;gap:17px}
+#metalDialog #mtOptions label {display:grid;gap:7px;min-width:0}
+#metalDialog #mtOptions input:not([type=checkbox]),#metalDialog #mtOptions select {
+  display:block;font-family:inherit;font-weight:410;font-size:13px;color:var(--text);background-color:#0d1314;
+  border:1px solid #324037;height:36px;border-radius:7px;min-width:0;width:100%;padding:0 10px;margin:0;
+}
+#metalDialog #mtOptions :is(input,select):focus {outline:1px solid var(--accent)}
+#metalDialog .mt-choices {display:flex;gap:3px;padding:3px;border-radius:9px;border:1px solid #2e3934;background:#0c1213}
+#metalDialog .mt-choices button {border-radius:6px;flex:1;padding:8px 3px;color:var(--muted);font-weight:530;font-size:12px}
+#metalDialog .mt-choices button svg,#mtReset svg,#mtTrack svg {display:none}
+#metalDialog .mt-choices button[aria-pressed=true] {background:#293b22;color:var(--accent);box-shadow:0 0 0 1px #56743c inset}
+#metalDialog .mt-hint {margin:9px 0 0;font:400 12px/1.5 -apple-system,sans-serif;color:var(--muted);text-align:left}
+#metalDialog #mtOptions .mt-check {display:flex;align-items:center;gap:8px;cursor:pointer}
+#metalDialog .mt-check input {height:16px;width:16px;accent-color:var(--accent);margin:0}
+#metalDialog details {border-block:1px solid var(--line);background:transparent;padding:0;margin:0;border-radius:0}
+#metalDialog summary {font-size:13px;font-weight:550;cursor:pointer;padding:13px 0;color:var(--text)}
+#metalDialog .mt-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px;padding-bottom:14px}
+#metalDialog #mtOptions details .mt-check {margin-bottom:14px}
+#metalDialog .mt-seed {display:flex;gap:3px}
+#metalDialog .mt-seed button {padding:6px}
+#metalDialog #mtCost {margin-top:-4px}
+#metalDialog footer {height:auto;font:12px -apple-system,sans-serif;letter-spacing:normal;position:sticky;bottom:0;background:#111917;border-top:1px solid var(--line);padding:16px 24px;z-index:5}
+#metalDialog footer>div {flex:1;font-size:12px;line-height:1.4;overflow-wrap:anywhere;color:var(--muted)}
+#mtDevice:not(.mt-warning)::before {content:'●';color:var(--accent);margin-right:7px}
+#metalDialog footer button {height:39px;padding:0 16px}
+#mtError,#mtDevice.mt-warning {color:#ffc49c}
+#mtError:not(:empty) {margin-top:3px}
+#desktopTools #metalStatus:not(:has(>:not([hidden]))) {display:none}
+#desktopTools #metalStatus button {font-size:12px;min-height:0;padding:5px 0;white-space:normal}
+#mtActive {padding:10px 12px;border:1px solid #384e35;border-radius:9px;background:#1a271c}
+#mtActive progress {display:block;width:100%;height:6px;appearance:none;-webkit-appearance:none;margin:5px 0;accent-color:var(--accent)}
+#mtActive progress::-webkit-progress-bar {background:#344238;border-radius:5px}
+#mtActive progress::-webkit-progress-value {background:var(--accent);border-radius:5px}
+#mtTime {font-size:11px;color:var(--muted)}
+#mtCancel {color:#ffcba7}
+#mtReuse {color:var(--accent)}
+#mtFailure {overflow-wrap:anywhere}
+@media(max-height:740px) {
+  #metalDialog header {padding:13px 24px}
+  #metalDialog .mt-layout {padding:13px 24px}
+  #metalDialog #mtOptions {gap:12px}
+  #metalDialog footer {padding:11px 24px}
+}
+
+#metalDialog .mt-workflow {border:1px solid #35443d;border-radius:9px;padding:12px;background:#111b18}
+#metalDialog .mt-workflow:has(#mtAutoRig:checked) {border-color:#526b3a;background:#192619}
+#metalDialog #mtRigOptions {margin-top:11px;padding-top:10px;border-top:1px solid #3a4936}
+#metalDialog #mtOptions .mt-target {display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+#metalDialog #mtOptions label input[name=targetQuads] {width:112px}
+#metalDialog #mtRigOptions .mt-check {font-size:12px;font-weight:470}
+#metalDialog #mtOptions:has(#mtAutoRig:checked) {gap:12px}
+#metalDialog #mtOptions:has(#mtAutoRig:checked) #mtBrief {margin-top:5px}
+#mtLastGood {color:var(--accent)}

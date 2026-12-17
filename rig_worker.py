@@ -147,7 +147,11 @@ try:
         phase = 'UniRig'
         status('running','Starting UniRig',5)
         (work / 'creature-error.json').unlink(missing_ok=True)
-        command=[*WSL,'setsid','--wait','bash',linux_path((ROOT/'UniRig'/'run-model.sh').resolve()),linux_path(JOB)]
+        if sys.platform == 'darwin':
+            from mac_unirig import command_for_job
+            command = command_for_job(JOB)
+        else:
+            command=[*WSL,'setsid','--wait','bash',linux_path((ROOT/'UniRig'/'run-model.sh').resolve()),linux_path(JOB)]
         subprocess.run(command,stdout=sys.stdout,stderr=subprocess.STDOUT,check=True,timeout=2400,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if creature_phase == 'draft':
             from creature_rig_detection import complete_predicted_centaur, normalize_predicted_wings
@@ -182,6 +186,26 @@ try:
     data=validate_glb(JOB/'model.glb')
     if not data.get('skins'): raise RuntimeError('The result does not contain a skinned skeleton.')
     result=json.loads((JOB/'result.json').read_text(encoding='utf-8'));result['rig_engine']=rig_engine
+    if settings.get('reference_projection'):
+        result['reference_projection'] = settings['reference_projection']
+    for key in ('surface_cleanup','topology_repair'):
+        if settings.get(key):
+            result[key] = settings[key]
+    if (JOB/'requad-source.blend').is_file() and settings.get('material_transfer'):
+        transfer = settings['material_transfer']
+        if transfer.get('method') == 'baked':
+            pbr = (data.get('materials') or [{}])[0].get('pbrMetallicRoughness', {})
+            if (len(data.get('images',[])) != 2 or
+                    not {'baseColorTexture','metallicRoughnessTexture'} <= pbr.keys()):
+                raise ValueError('The rig export lost a baked material map. The ReQuad copy is preserved.')
+        result['material_transfer'] = transfer
+    automatic = (sys.platform == 'darwin' and rig_engine == 'UniRig' and not rig_options
+                 and not result.get('rig_profile'))
+    if automatic:
+        from mac_rig_check import check_automatic
+        phase = 'Checking the exported rig'
+        status('running', phase, 96)
+        result.update(check_automatic(JOB, result))
     if creature_phase == 'final':
         from creature_rig import GLB_CREATURE_MOTIONS
         from creature_rig_detection import detect_creature_glb
@@ -208,6 +232,9 @@ try:
     (JOB/'result.json').write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding='utf-8')
     if creature_phase == 'final':
         status('done', 'Creature rig ready', 100, result=result, rig_phase='final')
+    elif automatic:
+        message = 'Rig ready · check deformation' if result.get('rig_warning') else 'Rig ready'
+        status('done', message, 100, result=result)
     else:
         status('done','Rig and animations ready' if result.get('animation_set') else 'Rig ready' if result.get('humanoid_mapping') else 'Rig ready · character mapping needs adjustment',100,result=result)
 except Exception as error:

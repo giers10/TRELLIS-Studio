@@ -59,6 +59,9 @@ def _find_browser():
 
 
 def collection_preview_renderer_available():
+    if os.environ.get('TRELLIS_DESKTOP') == 'tauri':
+        from tauri_collection_preview import renderer_path
+        return renderer_path() is not None
     return bool(_find_browser() and (THREE / 'build' / 'three.module.js').is_file())
 
 
@@ -212,6 +215,10 @@ def render_collection_preview(glb: Path, *, cancel: threading.Event | None = Non
 
 
 def render_collection_card(glb: Path, *, cancel: threading.Event | None = None):
+    if os.environ.get('TRELLIS_DESKTOP') == 'tauri':
+        from tauri_collection_preview import render_card
+        return render_card(glb, cancel=cancel, size=IMAGE_SIZE, timeout=TIMEOUT_SECONDS,
+                           reference_thumbnail=_reference_thumbnail)
     browser = _find_browser()
     if not browser:
         raise RuntimeError('A local Chromium browser (Edge or Chrome) is required for Collection previews.')

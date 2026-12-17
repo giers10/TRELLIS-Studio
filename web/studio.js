@@ -1,5 +1,5 @@
 import {faceSource, refinedFaceLabel} from './face-lineage.js';
-import {createStudioWorkbench} from './studio-workbench.js?v=studio-full-graph-1';
+import {createStudioWorkbench} from './studio-workbench.js?v=quad-5';
 import {createViewerLighting,createViewerStage} from './viewer-lighting.js?v=visual-refresh-2';
 import {createMaterialPreview} from './material-preview.js?v=studio-timing';
 import {createHologramViewer} from './hologram-viewer.js?v=visual-refresh-2';
@@ -8,7 +8,7 @@ import {createGenerationMonitor} from './workflow-run.js?v=studio-full-graph-1';
 import {createStudioTools} from './studio-tools.js?v=studio-full-graph-1';
 import {createAssetDetails,assetTypeName} from './asset-details.js?v=detail-study';
 import {createPrintCopy} from './print-copy.js?v=3.4.0';
-import {createAnimationStudio} from './animation-studio.js?v=imported-clips';
+import {createAnimationStudio} from './animation-studio.js?v=quad-1';
 import {createCreatureCameraFollow,createCreatureTrialClip,creatureTrialRoot,playCreatureTrial,savedCreatureMotionRoot} from './creature-trial-playback.js?v=creature-centaur';
 import {createRigSetupViewer} from './rig-setup-viewer.js?v=3.4.0';
 import {captureRigRestPose,createRigRefinementViewer} from './rig-refinement-viewer.js?v=2';
@@ -38,6 +38,7 @@ const cardMenu=createCardMenu({version:reuseJob,remove:requestDelete,details:ope
 const labels={done:'Completed',running:'Generating',error:'Failed',cancelled:'Cancelled',queued:'Queued'},reviews={review:'To review',retouch:'Needs changes',retained:'Retained',rejected:'Rejected'};
 let materialPreview,studioTools,viewerLighting,viewerStage,hologramViewer,workbench,rigSetupViewer,creatureRigViewer,clayTool,imageViewsTool;
 let rigRefinementViewer,rigRestPose;
+let metalPanel;
 let selectedId=null,loadedId=null,loadingId=null,activeId=null,records=[],busy=false,ready=false,shutDown=false,features=false;
 let page=0,trashMode=false,trashRecords=[],metadataId=null,inspectId=null,inspectVersion=0,textureOpen=false,refreshing=false;
 let submittingGeneration=false,restoringReferences=false;
@@ -240,7 +241,7 @@ new ResizeObserver(() => {
   viewport.style.setProperty('--viewer-docks-height', `${viewerDocks.offsetHeight}px`);
 }).observe(viewerDocks);
 
-function clearModel(){materialPreview?.attach(null, []);hologramViewer?.clear();animationStudio?.closeRig();followClipRoot();rigSetupViewer?.close();viewerLighting?.clear();viewerStage?.setVisible(false);setViewPreset();if(boneDots){scene.remove(boneDots);boneDots.geometry.dispose();boneDots.material.dispose();boneDots=null;}if(predictedSkeleton){scene.remove(predictedSkeleton);predictedSkeleton.geometry.dispose();predictedSkeleton.material.dispose();predictedSkeleton=null;predictedId=null;}mixer?.stopAllAction();mixer=null;clips=[];clipAction=null;$('animationPlayer').hidden=true;if(skeletonHelper){scene.remove(skeletonHelper);skeletonHelper.geometry.dispose();skeletonHelper.material.dispose();skeletonHelper=null;}if(model){scene.remove(model);disposeModel(model);}model=null;rigRestPose=null;loadedId=null;loadingId=null;}
+function clearModel(){quadWire=null;materialPreview?.attach(null, []);hologramViewer?.clear();animationStudio?.closeRig();followClipRoot();rigSetupViewer?.close();viewerLighting?.clear();viewerStage?.setVisible(false);setViewPreset();if(boneDots){scene.remove(boneDots);boneDots.geometry.dispose();boneDots.material.dispose();boneDots=null;}if(predictedSkeleton){scene.remove(predictedSkeleton);predictedSkeleton.geometry.dispose();predictedSkeleton.material.dispose();predictedSkeleton=null;predictedId=null;}mixer?.stopAllAction();mixer=null;clips=[];clipAction=null;$('animationPlayer').hidden=true;if(skeletonHelper){scene.remove(skeletonHelper);skeletonHelper.geometry.dispose();skeletonHelper.material.dispose();skeletonHelper=null;}if(model){scene.remove(model);disposeModel(model);}model=null;rigRestPose=null;loadedId=null;loadingId=null;}
 function fit(angle) {
   if (!model || !camera) return;
   let bounds = rigRefinementViewer?.bounds;
@@ -278,12 +279,33 @@ function fit(angle) {
   viewerLighting?.fit();
   setViewPreset(angle);
 }
+let quadWire=null;
+async function loadQuadWire(job,owner){
+ if(job.settings.source_kind!=='requad'||!job.result?.quad_edges)return;
+ try{
+  const response=await fetch('/api/jobs/'+job.id+'/requad/edges');
+  if(!response.ok)return;
+  const bytes=await response.arrayBuffer();
+  if(owner!==model||bytes.byteLength!==job.result.quad_edges*24)return;
+  const geom=new THREE.BufferGeometry();
+  geom.setAttribute('position',new THREE.BufferAttribute(new Float32Array(bytes),3));
+  quadWire=new THREE.LineSegments(geom,new THREE.LineBasicMaterial({color:0x12202a,depthWrite:false,toneMapped:false}));
+  quadWire.name='ReQuad topology';
+  quadWire.raycast=()=>{};
+  quadWire.visible=false;
+  quadWire.renderOrder=2;
+  owner.add(quadWire);
+  materials();
+ }catch(error){console.warn('Quad edge preview unavailable',error);}
+}
 function materials(){
  const mode=$('materialMode').value;
+ if(quadWire)quadWire.visible=wire;
+ $('wireframe').title=quadWire?'Show editable ReQuad edges':'Wireframe';
  hologramViewer?.setModel(model,mode==='hologram');
  viewerStage?.setVisible(!!model);
  const badge=viewport.querySelector('.viewport-badge>span:last-child');
- if(badge)badge.textContent=' / '+({pbr:'PBR',clay:'CLAY',normal:'NORMALS',hologram:'HOLOGRAM · PREVIEW'}[mode]||'PBR');
+ if(badge)badge.textContent=quadWire&&wire?' / QUAD EDGES':' / '+({pbr:'PBR',clay:'CLAY',normal:'NORMALS',hologram:'HOLOGRAM · PREVIEW'}[mode]||'PBR');
  model?.traverse(mesh=>{
   if(!mesh.isMesh)return;
   const base=mesh.userData.baseMaterials;
@@ -295,7 +317,12 @@ function materials(){
    if(mode==='clay')return new THREE.MeshStandardMaterial({color:0xa8b4b5,roughness:.7,metalness:0,side});
    return new THREE.MeshNormalMaterial({side});
   });
-  chosen.forEach(material=>material.wireframe=wire);
+  chosen.forEach(material=>{
+   material.wireframe=wire&&!quadWire;
+   material.polygonOffset=Boolean(quadWire&&wire);
+   material.polygonOffsetFactor=1;
+   material.polygonOffsetUnits=1;
+  });
   mesh.material=mesh.userData.wasArray?chosen:chosen[0];
  });
 }
@@ -356,6 +383,7 @@ async function loadModel(job) {
     scene.add(model);
     setupClips(gltf);
     materials();
+    if(!preview)loadQuadWire(job,model);
     $('empty').hidden = true;
     $('viewerError').hidden = true;
     fit();
@@ -438,6 +466,7 @@ function renderFaceSource(job) {
 
 function renderSelected(){
   renderFaceSource(jobOf());
+  metalPanel?.select(jobOf());
   materialPreview?.select(selectedId);
   const j=jobOf(),draft=isCreatureRigDraft(j),workflow=!!j?.settings.workflow_id;
   const nativeMultiview=j?.settings.workflow_id==='high_detail_native'&&j.settings.view_mode==='multi';
@@ -447,12 +476,13 @@ function renderSelected(){
   $('modelTitle').textContent=nameOf(j);const terrain=j.settings.asset_type==='terrain_unity',external=['imported','rigged','print'].includes(j.settings.asset_type),pixal=j.settings.engine==='pixal3d';
   const pixalSingle=pixal&&(j.settings.view_mode==='single'||j.settings.pipeline_type==='pixal3d_1024_monoview');
   const faceLabel=refinedFaceLabel(j.settings);
-  const externalLabel={print:'3D PRINT COPY',rigged:'RIG & ANIMATION',imported:'IMPORTED MODEL'}[j.settings.asset_type];
+  const externalLabel=j.settings.source_kind==='metal'?'TRELLIS.2 · APPLE METAL':j.settings.source_kind==='requad'?'REQUAD · TOPOLOGY':{print:'3D PRINT COPY',rigged:'RIG & ANIMATION',imported:'IMPORTED MODEL'}[j.settings.asset_type];
   const engineLabel=faceLabel || externalLabel || (terrain?'PROCEDURAL TERRAIN':workflow?`${workflowEngine} · ${resolutionOf(j)}³`
     :pixalSingle?'PIXAL3D · SINGLE IMAGE':pixal?`PIXAL3D · ${j.settings.views?.length||0} VIEWS`:`TRELLIS.2 · ${resolutionOf(j)}³`);
   $('engineLabel').textContent=engineLabel;
   $('downloadGlb').title=j.settings.asset_type==='print'?'Download print preview GLB in metres':terrain?'Download terrain GLB':'Download PBR GLB with all animations';$('sourceThumb').hidden=terrain||external;if(!terrain&&!external&&$('sourcePreview').dataset.id!==j.id){$('sourcePreview').src=`/api/jobs/${j.id}/files/input.png`;$('sourcePreview').dataset.id=j.id;}
   $('exportHint').textContent=j.settings.asset_type==='print'?'The STL uses millimetres. The Blender package includes the static source and the topology report.':terrain?'The Blender package contains the terrain mesh; the Unity export keeps a native Terrain.':'GLB includes UVs and materials. The Blender package also provides separate textures and UV layouts.';const r=j.result;$('stats').textContent=j.state==='done'||(j.operation==='animation'&&r)?(r?(terrain?`${r.dimensions_m?.[0]||j.settings.size_m} m square · elevation ${r.height_m} m · ${r.resolution}² map`:`${Number(r.triangles||0).toLocaleString('en-US')} triangles${r.bones?' · '+r.bones+' bones':''} · ${Number(r.height_m||0).toLocaleString('en-US',{maximumFractionDigits:2})} m`):'Completed model · ready to inspect'):'';
+  if(r?.quads&&j.state==='done')$('stats').textContent=Number(r.quads).toLocaleString('en-US')+' quads · '+$('stats').textContent;
   const rigPreview = usesRigPreview(j);
   const previewLoaded = loadedId === j.id && previewRevision(loadedRevision);
   if (rigPreview && previewLoaded) $('stats').textContent = draft ? 'Creature rig draft' : 'Source preview';
@@ -471,7 +501,48 @@ function renderSelected(){
     $('empty').hidden = false;
   }
   const assetLabel=faceLabel&&!j.metadata?.asset_type?'Refined face copy':assetTypeName(j.metadata?.asset_type||j.settings.asset_type);
-  const entries=[['Asset type',assetLabel],['Engine',faceLabel?'TOPOS face refinement':external?(j.settings.asset_type==='print'?'Blender voxel remesh':j.result?.rig_engine||'Local import'):terrain?'Procedural':workflow?`${workflowEngine} / ${resolutionOf(j)}³`:pixal?`Pixal3D / ${resolutionOf(j)}³`:`TRELLIS.2 / ${resolutionOf(j)}³`],['Height',j.settings.height_m+' m'],['Texture',j.settings.texture_size+' px'],['Seed',j.settings.seed??'—'],['Status',labels[j.state]||j.state],['Created',new Date(j.settings.created*1000).toLocaleDateString('en-US')]];const o=j.generation_options;
+  const entries=[['Asset type',assetLabel],['Engine',j.settings.source_kind==='metal'?'TRELLIS.2 · Apple Metal':faceLabel?'TOPOS face refinement':external?(j.settings.asset_type==='print'?'Blender voxel remesh':j.result?.topology_engine||j.result?.rig_engine||'Local import'):terrain?'Procedural':workflow?`${workflowEngine} / ${resolutionOf(j)}³`:pixal?`Pixal3D / ${resolutionOf(j)}³`:`TRELLIS.2 / ${resolutionOf(j)}³`],['Height',j.settings.height_m+' m'],['Texture',j.settings.texture_size+' px'],['Seed',j.settings.seed??'—'],['Status',labels[j.state]||j.state],['Created',new Date(j.settings.created*1000).toLocaleDateString('en-US')]];const o=j.generation_options;
+  const surfaceLabel={exterior:'Exterior extraction',repaired:'Inner wall removed',kept:'Original walls',review:'Check for inner walls'}[r?.surface_cleanup?.method];
+  if(surfaceLabel)entries.push(['Surface',surfaceLabel]);
+  const repair=r?.topology_repair;
+  const repairLabel={repaired:'Small gaps or overlaps repaired',clean:'Closed surface',review:'Check mesh for defects',skipped:'Open or non-manifold input'}[repair?.method];
+  if(repairLabel)entries.push(['ReQuad check',repairLabel]);
+  if(r?.quads){
+    entries.push(['Blender quads',Number(r.quads).toLocaleString('en-US')]);
+    const transfer=r.material_transfer?.method;
+    if(transfer==='baked')entries.push(['Materials','Rebaked from original']);
+    else if(transfer==='projected')entries.push(['Materials','Projected UVs']);
+    else if(transfer==='fallback')entries.push(['Materials','Bake failed · projected UVs']);
+    if(r?.faces)entries.push(['Quad faces',(100*r.quads/r.faces).toFixed(1)+'%']);
+    if(r?.topology){
+      entries.push(['4-edge vertices',(100*r.topology.valence_four/r.vertices).toFixed(1)+'%']);
+      entries.push(['Boundary edges',r.topology.boundary_edges],['Other non-manifold edges',r.topology.non_manifold_edges]);
+    }
+    if(r?.removed_inner_triangles)entries.push(['Inner triangles removed',Number(r.removed_inner_triangles).toLocaleString('en-US')]);
+    if(r?.target_quads)entries.push(['Quad target',Number(r.target_quads).toLocaleString('en-US')]);
+    if(r?.source_triangles)entries.push(['Source triangles',Number(r.source_triangles).toLocaleString('en-US')]);
+    $('exportHint').textContent='Choose Blender for editable quads. GLB stores the same surface as triangles.';
+  }
+  if(j.settings.source_kind==='metal'&&j.settings.metal){
+    const params=j.settings.metal;
+    entries.push(['Reference views',j.settings.metal_views.join(' · ')],['Geometry resolution',params.resolution],
+      ['Sampling steps',params.steps],['Seed',params.seed],['Triangle target',params.faces.toLocaleString('en-US')],
+      ['Materials',params.texture?'PBR · '+params.uv:'Geometry only']);
+  }
+  const projection=r?.reference_projection;
+  if(projection?.method==='projected'){
+    const used=['front','left','back','right'].filter(role=>Array.isArray(projection.views)&&projection.views.includes(role));
+    entries.push(['Reference details',used.length?'Projected · '+used.join(' · '):'Projected']);
+    const blend=projection.seam_blending;
+    if(blend?.method==='multiband'){
+      const priority=blend.overlap_texels>0&&used.includes('front')&&Number.isFinite(blend.front_weight)&&blend.front_weight>1;
+      entries.push(['Seam blending',priority?'Automatic · front '+blend.front_weight.toFixed(2)+'×':'Automatic']);
+    }
+  }else if(projection?.method==='skipped'){
+    const reason=[projection.reason,...Object.values(projection.skipped||{})].find(v=>typeof v==='string'&&v.trim())?.trim();
+    const short=reason?.length>90?reason.slice(0,89)+'…':reason;
+    entries.push(['Reference details',short?'Skipped · '+short:'Skipped']);
+  }
   const textureMethod=r?.texture_method||j.settings.texture_method;
   const textureLabel=textureMethodChoices.find(([method])=>method===textureMethod)?.[1];
   const refinement=r?.finishing?.multiview_texture_refinement;
@@ -987,7 +1058,7 @@ refinishForm.onsubmit = async event => {
 };
 
 async function refreshLog(){if(!selectedId)return;try{const d=await api(`/api/jobs/${selectedId}/log`);$('log').textContent=d.text||'No log entries yet.';}catch{}}
-async function refresh(){if(shutDown||refreshing)return;refreshing=true;try{const[status,jobs]=await Promise.all([api('/api/status'),api('/api/jobs')]);features=!!status.studio_version;cardTurntablesAvailable=status.features?.includes('library_turntable')===true;syncCapabilities(status);ready=status.ready;activeId=status.active;busy=!!activeId;records=jobs;profileControls?.updateHistory(jobs);if(pendingSelection){const pending=records.find(j=>j.id===pendingSelection);if(pending?.state==='done'){if(pending.operation_error)errorAt('animationNotice',pending.operation_error);selectedId=pendingSelection;pendingSelection=null;metadataId=null;inspectId=null;}else if(pending&&['error','cancelled'].includes(pending.state)){errorAt('animationNotice',isStoppedRig(pending)?rigJobError(pending):pending.error||pending.stage);pendingSelection=null;}}if(selectedId&&!records.some(j=>j.id===selectedId)){selectedId=null;metadataId=null;inspectId=null;++inspectVersion;}syncVersionNotice(status);$('runtime').textContent=ready?`LOCAL · ${status.ram_free_gib} GB RAM available`:'WORKSHOP · generation engine not installed';$('hardware').textContent=status.gpu||'Local compute';updateButtons();renderNavigation();renderSelected();renderLibrary();if(document.querySelector('.journal').open)refreshLog();refreshRigPreview();}catch(error){console.error('Studio refresh failed:',error);$('runtime').textContent='Disconnected · restart TRELLIS';ready=false;multiview.setCapabilities({message:'Studio is disconnected. Restart TRELLIS Studio.'});updateButtons();}finally{refreshing=false;}}
+async function refresh(){if(shutDown||refreshing)return;refreshing=true;try{const[status,jobs]=await Promise.all([api('/api/status'),api('/api/jobs')]);features=!!status.studio_version;cardTurntablesAvailable=status.features?.includes('library_turntable')===true;syncCapabilities(status);ready=status.ready;activeId=status.active;busy=!!activeId;records=jobs;profileControls?.updateHistory(jobs);if(pendingSelection){const pending=records.find(j=>j.id===pendingSelection);if(pending?.state==='done'){if(pending.operation_error)errorAt('animationNotice',pending.operation_error);selectedId=pendingSelection;pendingSelection=null;metadataId=null;inspectId=null;}else if(pending&&['error','cancelled'].includes(pending.state)){errorAt('animationNotice',isStoppedRig(pending)?rigJobError(pending):pending.error||pending.stage);pendingSelection=null;}}if(selectedId&&!records.some(j=>j.id===selectedId)){selectedId=null;metadataId=null;inspectId=null;++inspectVersion;}syncVersionNotice(status);metalPanel?.update(status,records);$('runtime').textContent=metalPanel?(status.generation_methods?.metal?.ready?'TRELLIS.2 · Apple Metal':'Check Metal setup'):ready?`LOCAL · ${status.ram_free_gib} GB RAM available`:'WORKSHOP · Local tools';$('hardware').textContent=status.gpu||'Local compute';updateButtons();renderNavigation();renderSelected();renderLibrary();if(document.querySelector('.journal').open)refreshLog();refreshRigPreview();}catch(error){console.error('Studio refresh failed:',error);$('runtime').textContent='Disconnected · restart TRELLIS';ready=false;multiview.setCapabilities({message:'Studio is disconnected. Restart TRELLIS Studio.'});updateButtons();}finally{refreshing=false;}}
 $('shutdown').onclick=async()=>{try{await api('/api/shutdown',{method:'POST'});shutDown=true;ready=false;busy=false;renderer?.setAnimationLoop(null);generationWait.dispose();clearModel();hologramViewer?.dispose();renderer?.dispose();$('notice').textContent='Run Open TRELLIS.cmd to restart the studio.';$('runtime').textContent='STUDIO STOPPED';$('shutdown').disabled=true;downloads(null);$('downloadHeight').hidden=true;updateButtons();}catch(e){errorAt('notice',e);}};
 function showCollection(details){$('libraryView').hidden=details;$('inspectorPanel').hidden=!details;$('collectionPanel').classList.toggle('details-open',details);}
 function openDetails(j) {
@@ -1021,13 +1092,20 @@ document.addEventListener('paste',event=>{
     multiview.accept(multiview.pasteRole(event.target),file);
   }
 });
-async function startStudioJob(id,options={}){if(options.rig){selectedId=id;metadataId=null;}busy=true;pendingSelection=id;revealNewCreation();updateButtons();await refresh();}
+async function startStudioJob(id,options={}){if(options.rig||options.metal){selectedId=id;metadataId=null;inspectId=null;++inspectVersion;}busy=true;pendingSelection=id;revealNewCreation();updateButtons();await refresh();}
 animationStudio=await createAnimationStudio({api,getJob:jobOf,isBusy:()=>busy,startJob:startStudioJob,refresh,rigSetup:rigSetupViewer,creatureViewer:creatureRigViewer,refinementViewer:rigRefinementViewer,getClips:loadedAnimationClips,playClip:playAnimationClip,creatureTrial:{ready:creatureTrialReady,reveal:revealCreatureMotion,start:startCreatureTrial,stop:stopCreatureTrial}});createModelImport({api,startJob:startStudioJob});
 workbench=await createStudioWorkbench({api,getMaterialAdjustment:id=>materialPreview?.getAdjustment(id),canViewGraph:generationMonitor.available,viewJobGraph,getRecords:()=>records,getJob:jobOf,refresh,startJob:startStudioJob,renderLibrary,tools:studioTools,canUseCardTurntables:()=>cardTurntablesAvailable,labelAnimation:name=>animationStudio?.label(name)||name,openRigSource:job=>{selectJob(job.id);if(!animationMode)openAnimationStudio();},getViewer:()=>({scene,renderer,camera,controls,model,loadedId,lighting:viewerLighting})});
 materialPreview = createMaterialPreview($('prepareModel'), () => {
   setView(false);
   if ($('materialMode').value !== 'pbr') viewport.querySelector('[data-material="pbr"]').click();
 });
+if(window.workshopAction){
+  try{
+    const {createMetalGenerator}=await import('./metal-generator.js?v=6');
+    metalPanel=createMetalGenerator({api,refresh,selectJob,
+      start:async id=>{setMode(false);setView(false);await startStudioJob(id,{metal:true});}});
+  }catch(error){console.error(error);window.workshopNotice('Unable to load the Metal controls. Reopen Workshop.');}
+}
 document.querySelector('.journal').addEventListener('toggle',refreshLog);await refresh();const entry=new URLSearchParams(location.search),entryModel=entry.get('model');if(entryModel&&records.some(j=>j.id===entryModel))selectJob(entryModel);if(entry.get('workspace')==='animation')openAnimationStudio();if(entry.get('workspace')==='details'&&jobOf())openDetails(jobOf());const comparison=records.find(j=>j.id===entry.get('compare')&&j.state==='done');if(comparison&&jobOf()?.state==='done')studioTools.compare.open(jobOf(),comparison);setInterval(refresh,3000);
 
 function setupClips(gltf){

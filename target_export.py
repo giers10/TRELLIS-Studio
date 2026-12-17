@@ -202,8 +202,17 @@ def export_asset(source,destination,target,notify=lambda fraction,stage:None,*,p
     if target in ('blender','unity','unreal'):
         notify(.35,f'Converting geometry and {len(clips)} animation clips')
         conversion_glb(data,binary,destination/'.conversion.glb')
-        (destination/'export-config.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
+        config = dict(manifest)
+        if target == 'blender' and (settings.get('source_kind') == 'metal' or settings.get('surface_cleanup')):
+            config['metal_uv_seams'] = True
+        (destination/'export-config.json').write_text(json.dumps(config,indent=2),encoding='utf-8')
         command=[str(find_blender()),'--background','--factory-startup','--disable-autoexec','--python-exit-code','1','--python',str(ROOT/'export_blender.py'),'--',str(destination),target]
+        if target == 'blender':
+            native = source/'requad-source.blend'
+            if not native.is_file() and settings.get('source_kind')=='requad':
+                native = source/'model.blend'
+            if native.is_file():
+                command.append(str(native.resolve()))
         subprocess.run(command,stdout=sys.stdout,stderr=subprocess.STDOUT,check=True,timeout=1200)
         (destination/'.conversion.glb').unlink();(destination/'export-config.json').unlink()
         manifest['conversion']=json.loads((destination/'conversion-report.json').read_text(encoding='utf-8'))

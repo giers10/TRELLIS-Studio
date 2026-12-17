@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>TRELLIS Workshop</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {color-scheme:dark;font:14px -apple-system,BlinkMacSystemFont,sans-serif;color:#eef6eb}
+body {display:grid;place-items:center;min-height:100vh;background:radial-gradient(ellipse at 50% 40%,#18221f,#0a0f10 70%);margin:0}
+main {text-align:center;max-width:480px;padding:24px}
+h1 {font-size:26px;letter-spacing:-.7px;margin:17px 0 7px}
+h1 span {font-weight:400;color:#d4dfd6}
+p {color:#b4c3b9;line-height:1.55;overflow-wrap:anywhere;margin:0 0 24px}
+.track {height:3px;background:#2c3830;border-radius:4px;width:210px;margin:auto;overflow:hidden}
+.track:before {display:block;content:'';height:100%;width:45%;background:#c5ff63;animation:load 1.3s infinite ease-in-out alternate;border-radius:4px}
+@keyframes load {to{transform:translateX(125%)}}
+@media (prefers-reduced-motion:reduce){.track:before{animation:none;width:100%}}
+button {color:inherit;background:#25312b;border:0;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;padding:11px 20px;margin:4px}
+button:first-child {color:#121819;background:#c5ff63}
+button:hover {filter:brightness(.9)}
+</style>
+<script defer src="start.js"></script>
+</head><body>
+<main>
+<img width="78" height="78" src="mark.svg" alt="">
+<h1>TRELLIS <span>Workshop</span></h1>
+<p id="status" role="status">Opening your local workspace…</p>
+<div class="track"></div>
+<div id="options" hidden><button data-action="retry">Try again</button><button data-action="show-log">Show log in Finder</button></div>
+</main></body></html>

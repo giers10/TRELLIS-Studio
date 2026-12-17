@@ -1,0 +1,625 @@
+ComfyUI-UniRig CPU adaptation, 2026-12-17
+SPDX-License-Identifier: GPL-3.0-only
+Base: PozzettiAndrea/ComfyUI-UniRig, revision 69ee59dc459d2da7cb0291930c1f944886c31d7c.
+See licenses/ComfyUI-UniRig-GPL-3.0.txt and licenses/UniRig-MIT.txt.
+Apply only to the selected external inference modules as described in
+installer/install_unirig_mac.py. This patch supplies its own entry points.
+
+diff --git a/unirig/__init__.py b/unirig/__init__.py
+new file mode 100644
+--- /dev/null
++++ b/unirig/__init__.py
+@@ -0,0 +1,9 @@
++"""UniRig inference, adapted for CPU-only Apple Silicon.
++
++Model and tokenizer sources from PozzettiAndrea/ComfyUI-UniRig
++69ee59dc459d2da7cb0291930c1f944886c31d7c, nodes/unirig, based on the
++VAST-AI-Research UniRig implementation. See LICENSE and LICENSE-UniRig.
++Local modifications, 2026-12-17: replace the ComfyUI runtime and CUDA
++extensions with PyTorch CPU operations, use offline safetensors loading,
++and expose the skeleton and skinning stages to a local runner.
++"""
+diff --git a/unirig/attention.py b/unirig/attention.py
+new file mode 100644
+--- /dev/null
++++ b/unirig/attention.py
+@@ -0,0 +1,15 @@
++"""SDPA adapters for the upstream encoder and skinning tensor layouts."""
++from torch.nn.functional import scaled_dot_product_attention
++
++
++def attention(q, k, v, heads):
++    """Attention with inputs and output [batch, length, heads, depth]."""
++    return scaled_dot_product_attention(
++        q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
++    ).transpose(1, 2)
++
++
++def attention_flat(q, k, v, heads):
++    """Attention with the last two dimensions flattened."""
++    q, k, v = (t.unflatten(-1, (heads, -1)) for t in (q, k, v))
++    return attention(q, k, v, heads).flatten(-2)
+diff --git a/unirig/data_vertex_group.py b/unirig/data_vertex_group.py
+--- a/unirig/data_vertex_group.py
++++ b/unirig/data_vertex_group.py
+@@ -164,5 +164,2 @@
+-        # Convert to world coordinates
+-        # Trimesh uses a transform matrix to get the origin
+-        origin = voxel_grid.transform[:3, 3]  # Extract translation from 4x4 transform
+-        grid_coords = origin + (grid_indices + 0.5) * voxel_size
+-        return grid_coords
++        # Trimesh maps integer indices to voxel centers, including index zero.
++        return voxel_grid.indices_to_points(grid_indices)
+diff --git a/unirig/direct.py b/unirig/direct.py
+new file mode 100644
+--- /dev/null
++++ b/unirig/direct.py
+@@ -0,0 +1,265 @@
++"""Single-mesh CPU inference with both UniRig checkpoints.
++
++Input axes are Blender's X-right, Z-up. The skeleton and skin predictor
++share a normalized coordinate system, and prediction never mutates the
++original mesh. The caller handles output format and preserving textures.
++"""
++from pathlib import Path
++import logging
++from typing import Dict, Any, Tuple
++
++import numpy as np
++from safetensors.torch import load_file
++import torch
++
++from .configs import AR_MODEL_CONFIG, SKIN_MODEL_CONFIG, TOKENIZER_CONFIG
++from .model_parse import get_model
++from .tokenizer_parse import get_tokenizer
++from .tokenizer_spec import TokenizerConfig
++
++log = logging.getLogger("unirig")
++
++
++def sample_mesh_surface(
++    vertices: np.ndarray,
++    faces: np.ndarray,
++    num_samples: int = 2048,
++    seed: int = 42,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """
++    Sample points uniformly on mesh surface using barycentric coordinates.
++
++    Args:
++        vertices: Mesh vertices (V, 3)
++        faces: Face indices (F, 3)
++        num_samples: Number of points to sample
++        seed: Random seed
++
++    Returns:
++        Tuple of (sampled_points, sampled_normals) each (num_samples, 3)
++    """
++    rng = np.random.RandomState(seed)
++
++    # Compute face areas for weighted sampling
++    v0 = vertices[faces[:, 0]]
++    v1 = vertices[faces[:, 1]]
++    v2 = vertices[faces[:, 2]]
++
++    # Cross product gives 2x area
++    cross = np.cross(v1 - v0, v2 - v0)
++    face_areas = np.linalg.norm(cross, axis=1) / 2
++
++    # Normalize face normals
++    face_normals = cross / (np.linalg.norm(cross, axis=1, keepdims=True) + 1e-8)
++
++    # Sample faces weighted by area
++    area = face_areas.sum()
++    if not np.isfinite(area) or area <= 0:
++        raise ValueError("The mesh must have non-degenerate triangles")
++    probs = face_areas / area
++    face_indices = rng.choice(len(faces), size=num_samples, p=probs)
++
++    # Sample barycentric coordinates
++    r1 = rng.random(num_samples)
++    r2 = rng.random(num_samples)
++
++    # Ensure point is inside triangle
++    sqrt_r1 = np.sqrt(r1)
++    u = 1 - sqrt_r1
++    v = sqrt_r1 * (1 - r2)
++    w = sqrt_r1 * r2
++
++    # Get sampled points
++    sampled_v0 = vertices[faces[face_indices, 0]]
++    sampled_v1 = vertices[faces[face_indices, 1]]
++    sampled_v2 = vertices[faces[face_indices, 2]]
++
++    points = (
++        u[:, None] * sampled_v0 +
++        v[:, None] * sampled_v1 +
++        w[:, None] * sampled_v2
++    )
++
++    # Get normals for sampled faces
++    normals = face_normals[face_indices]
++
++    return points.astype(np.float32), normals.astype(np.float32)
++
++
++def normalize_vertices(vertices: np.ndarray) -> Tuple[np.ndarray, Dict[str, Any]]:
++    """
++    Normalize vertices to [-1, 1] range.
++
++    Args:
++        vertices: Input vertices (N, 3)
++
++    Returns:
++        Tuple of (normalized_vertices, normalization_params)
++    """
++    min_coords = vertices.min(axis=0)
++    max_coords = vertices.max(axis=0)
++    center = (min_coords + max_coords) / 2
++    scale = (max_coords - min_coords).max() / 2
++
++    if scale > 0:
++        normalized = (vertices - center) / scale
++    else:
++        normalized = vertices - center
++
++    params = {
++        'center': center,
++        'scale': scale,
++        'min_coords': min_coords,
++        'max_coords': max_coords,
++    }
++
++    return normalized.astype(np.float32), params
++
++
++def _as_points(points, what):
++    points = np.ascontiguousarray(points, dtype=np.float32)
++    if points.ndim != 2 or points.shape[1] != 3 or not points.size:
++        raise ValueError(f"{what} must be a non-empty array with three columns")
++    if not np.isfinite(points).all():
++        raise ValueError(f"{what} contains non-finite values")
++    return points
++
++
++def _as_faces(faces, n):
++    faces = np.ascontiguousarray(faces, dtype=np.int64)
++    if faces.ndim != 2 or faces.shape[1] != 3 or not faces.size:
++        raise ValueError("Provide the mesh as an array of triangles")
++    if faces.min() < 0 or faces.max() >= n:
++        raise ValueError("Triangle index outside the mesh")
++    return faces
++
++
++def _make_model(config):
++    kwargs = dict(config)
++    if config["__target__"] == "unirig_ar":
++        kwargs["tokenizer"] = get_tokenizer(config=TokenizerConfig.parse(TOKENIZER_CONFIG))
++    with torch.device("meta"):
++        return get_model(**kwargs, dtype=torch.float32, device="meta", operations=torch.nn)
++
++
++def _load_model(config, checkpoint_path):
++    """Only materialize checkpoint parameters. Reject missing or extra tensors."""
++    p = Path(checkpoint_path)
++    if not p.is_file():
++        raise FileNotFoundError(f"UniRig weights are not accessible at {p}. Check the configured weights directory.")
++    log.info("Loading %s from %s", config["__target__"], p)
++    model = _make_model(config)
++    params = {name.removeprefix("model."): value for name, value in
++              load_file(str(p), device="cpu").items()}
++    model.load_state_dict(params, strict=True, assign=True)
++    for name, buf in model.named_buffers():
++        if buf.is_meta:
++            raise RuntimeError(f"UniRig model buffer {name} has not been materialized")
++    return model.eval().requires_grad_(False)
++
++
++@torch.inference_mode()
++def predict_skeleton(vertices, normals, checkpoint_path, cls="articulationxl",
++                     max_new_tokens=2048, seed=42, **generate_kwargs):
++    """Run the AR model on sampled normalized points with normals."""
++    pts = _as_points(vertices, "Vertices")
++    normals = _as_points(normals, "Normals")
++    if pts.shape != normals.shape:
++        raise ValueError("Expected one normal for each point")
++    if cls is not None and cls not in TOKENIZER_CONFIG["cls_token_id"]:
++        raise ValueError(f"Unknown skeleton type: {cls!r}")
++    model = _load_model(AR_MODEL_CONFIG, checkpoint_path)
++    params = dict(max_new_tokens=max_new_tokens, num_beams=5, do_sample=True,
++                  top_k=5, top_p=0.95, repetition_penalty=3.0, temperature=1.5)
++    params.update(generate_kwargs)
++    if not params["do_sample"]:
++        for name in ("temperature", "top_p", "top_k"):
++            params.pop(name, None)
++    with torch.random.fork_rng(devices=[]):
++        torch.random.default_generator.manual_seed(int(seed))
++        result = model.generate(vertices=torch.from_numpy(pts),
++                                normals=torch.from_numpy(normals), cls=cls, **params)
++    joints = _as_points(result.joints, "Predicted joints")
++    tails = _as_points(result.tails, "Predicted bone tails")
++    parents = np.array([-1 if p is None else int(p) for p in result.parents], dtype=np.int64)
++    if len(joints) < 2 or len(joints) != len(parents) or tails.shape != joints.shape:
++        raise ValueError("UniRig could not resolve a skeleton for this mesh")
++    if parents[0] != -1 or np.any(parents[1:] < 0) or np.any(parents >= np.arange(len(parents))):
++        raise ValueError("UniRig produced an invalid bone hierarchy")
++    return {"joints": joints, "parents": parents, "tails": tails, "names": list(result.names),
++            "cls": result.cls, "root_idx": 0}
++
++
++def predict_skeleton_from_mesh(vertices, faces, skeleton_checkpoint,
++                               num_samples=32768, cls="articulationxl",
++                               max_new_tokens=2048, seed=42, **generate_kwargs):
++    """Return (skeleton, normalization). Position in source space = p * scale + center."""
++    vertices = _as_points(vertices, "Vertices")
++    faces = _as_faces(faces, len(vertices))
++    normalized, transform = normalize_vertices(vertices)
++    if transform["scale"] <= 0:
++        raise ValueError("Mesh has zero extent")
++    points, normals = sample_mesh_surface(normalized, faces, num_samples=num_samples, seed=seed)
++    result = predict_skeleton(points, normals, skeleton_checkpoint, cls=cls,
++                              max_new_tokens=max_new_tokens, seed=seed, **generate_kwargs)
++    return result, transform
++
++
++@torch.inference_mode()
++def predict_skinning(vertices, normals, joints, parents, checkpoint_path, faces,
++                     tails=None, voxel_grid_size=128, seed=42, voxel_mask=None):
++    """Predict per-vertex weights [number of vertices, number of bones].
++
++    Vertices and joints must be in the same normalized Z-up coordinate system.
++    The input triangles are required to construct the model's geodesic prior.
++    voxel_mask overrides the final prior exponent (default 3). Zero skips
++    the final mask while still giving the prior to the learned predictor.
++    """
++    from .data_vertex_group import voxelization, voxel_skin
++
++    vertices = _as_points(vertices, "Vertices")
++    normals = _as_points(normals, "Normals")
++    joints = _as_points(joints, "Joints")
++    tails = joints if tails is None else _as_points(tails, "Bone tails")
++    parents = np.asarray([-1 if p is None else int(p) for p in parents], dtype=np.int64)
++    faces = _as_faces(faces, len(vertices))
++    if len(normals) != len(vertices):
++        raise ValueError("Expected a normal for every mesh vertex")
++    if len(joints) != len(tails) or len(joints) != len(parents) or len(joints) < 2:
++        raise ValueError("Invalid joint, parent or tail counts")
++    if parents[0] != -1 or np.any(parents[1:] < 0) or np.any(parents >= np.arange(len(joints))):
++        raise ValueError("Invalid bone hierarchy")
++    grid = int(voxel_grid_size)
++    if not 16 <= grid <= 256:
++        raise ValueError("Choose a voxel grid size from 16 through 256")
++    if voxel_mask is not None:
++        voxel_mask = float(voxel_mask)
++        if not np.isfinite(voxel_mask) or voxel_mask < 0:
++            raise ValueError("The voxel mask exponent must be finite and nonnegative")
++    log.info("Computing voxel prior, grid %d", grid)
++    cells = voxelization(vertices, faces, grid=grid, backend="trimesh")
++    prior = voxel_skin(grid, cells, joints, vertices, faces, alpha=0.5,
++                       link_dis=0.00001, grid_query=7, vertex_query=1, grid_weight=3.0)
++    if prior.shape != (len(vertices), len(joints)) or not np.isfinite(prior).all():
++        raise ValueError("Invalid voxel prior, check input mesh geometry")
++    model = _load_model(SKIN_MODEL_CONFIG, checkpoint_path)
++    if voxel_mask is not None:
++        model.voxel_mask = voxel_mask
++    batch = {
++        "vertices": torch.from_numpy(vertices)[None],
++        "normals": torch.from_numpy(normals)[None],
++        "joints": torch.from_numpy(joints)[None],
++        "tails": torch.from_numpy(tails)[None],
++        "voxel_skin": torch.from_numpy(prior.astype(np.float32))[None],
++        "parents": torch.from_numpy(parents)[None],
++        "num_bones": torch.tensor([len(joints)]),
++        "offset": torch.tensor([len(vertices)]),
++    }
++    with torch.random.fork_rng(devices=[]):
++        torch.random.default_generator.manual_seed(int(seed))
++        weights = model.predict_step(batch)[0].numpy()
++    if not np.isfinite(weights).all() or np.any(weights < 0):
++        raise RuntimeError("The skin predictor returned invalid weights")
++    if not np.allclose(weights.sum(axis=1), 1.0, atol=1e-4):
++        raise RuntimeError("The skin predictor did not cover all vertices")
++    return weights
+diff --git a/unirig/michelangelo_encoder.py b/unirig/michelangelo_encoder.py
+--- a/unirig/michelangelo_encoder.py
++++ b/unirig/michelangelo_encoder.py
+@@ -2 +2 @@
+-Michelangelo Perceiver encoder — ComfyUI-native.
++Michelangelo Perceiver encoder — CPU inference.
+@@ -6 +6 @@
+-operations= support and ComfyUI attention dispatch.
++operations= support and PyTorch SDPA.
+@@ -23 +23 @@
+-from torch_cluster import fps
++from .point_ops import fps
+@@ -27,4 +27,2 @@
+-import comfy.ops
+-import comfy.utils
+-
+-from .attention import comfy_attention
++
++from .attention import attention
+@@ -96 +94 @@
+-    """Compute-only attention (no learnable weights). Uses ComfyUI dispatch."""
++    """Compute-only attention (no learnable weights). Uses PyTorch SDPA."""
+@@ -106,2 +104,2 @@
+-        # q, k, v: [B, L, H, D] — use ComfyUI attention dispatch
+-        out = comfy_attention(q, k, v, self.heads)
++        # q, k, v: [B, L, H, D] — use PyTorch SDPA
++        out = attention(q, k, v, self.heads)
+@@ -138 +136 @@
+-    """Compute-only cross-attention (no learnable weights). Uses ComfyUI dispatch."""
++    """Compute-only cross-attention (no learnable weights). Uses PyTorch SDPA."""
+@@ -151 +149 @@
+-        out = comfy_attention(q, k, v, self.heads)
++        out = attention(q, k, v, self.heads)
+@@ -475 +473 @@
+-            operations = comfy.ops.disable_weight_init
++            operations = nn
+@@ -608 +606 @@
+-            operations = comfy.ops.disable_weight_init
++            operations = nn
+@@ -650 +648 @@
+-        state_dict = comfy.utils.load_torch_file(pretrained_path)
++        state_dict = torch.load(pretrained_path, map_location="cpu", weights_only=True)
+@@ -665 +663 @@
+-        state_dict = comfy.utils.load_torch_file(pretrained_path)
++        state_dict = torch.load(pretrained_path, map_location="cpu", weights_only=True)
+diff --git a/unirig/point_ops.py b/unirig/point_ops.py
+new file mode 100644
+--- /dev/null
++++ b/unirig/point_ops.py
+@@ -0,0 +1,93 @@
++"""CPU point operators for UniRig. No GPU runtime or compiled extensions required."""
++import itertools
++import math
++import numpy as np
++import torch
++from torch import nn
++
++
++def fps(pos, batch, ratio, random_start=False):
++    """Farthest-point sampling with torch_cluster's first-point start."""
++    if random_start:
++        raise ValueError('This inference path requires deterministic FPS.')
++    points = pos.detach().numpy()
++    selections = []
++    for group in torch.unique(batch):
++        ids = torch.where(batch == group)[0].numpy()
++        cloud = points[ids]
++        distances = np.full(len(ids), np.inf, dtype=cloud.dtype)
++        i = 0
++        for _ in range(math.ceil(len(ids)*ratio)):
++            selections.append(ids[i])
++            delta = cloud - cloud[i]
++            np.minimum(distances, np.einsum('ij,ij->i', delta, delta), out=distances)
++            i = int(distances.argmax())
++    return torch.as_tensor(np.asarray(selections), dtype=torch.long)
++
++
++def segment_csr(tensor, indptr, reduce):
++    """Segment reduction for the CSR offsets used by PTv3."""
++    return torch.segment_reduce(tensor, reduce, offsets=indptr.long())
++
++
++class SparseConvTensor:
++    """Active sites retain the same indices through all submanifold layers."""
++    def __init__(self, features, indices, spatial_shape, batch_size):
++        self.features, self.indices = features, indices
++        self.spatial_shape, self.batch_size = spatial_shape, batch_size
++        self.neighbors = {}
++
++    def replace_feature(self, features):
++        self.features = features
++        return self
++
++    def neighbor_pairs(self, size):
++        """Map each output site to its active input neighbors, once per kernel size.
++
++        Center uses the original row, preserving distinct input features for points
++        sharing a grid cell. For neighboring cells the final row owns the cell.
++        """
++        if size in self.neighbors:
++            return self.neighbors[size]
++        radius = size // 2
++        # Guard cells prevent coordinate wrap-around on every axis and batch.
++        sx, sy, sz = np.array(self.spatial_shape, dtype=np.int64) + 2 * radius
++        strides = np.array([sx*sy*sz, sy*sz, sz, 1], dtype=np.int64)
++        keys = self.indices.numpy().astype(np.int64) @ strides
++        order = np.argsort(keys, kind='stable')
++        sorted_keys = keys[order]
++        offsets = itertools.product(range(-radius, radius+1), repeat=3)
++        pairs = []
++        for ijk, (dx, dy, dz) in enumerate(offsets):
++            if dx == dy == dz == 0:
++                continue
++            query = keys + dx * sy * sz + dy * sz + dz
++            pos = np.searchsorted(sorted_keys, query, side='right') - 1
++            keep = np.flatnonzero((pos >= 0) & (sorted_keys[pos] == query))
++            if keep.size:
++                pairs.append((ijk, torch.from_numpy(keep), torch.from_numpy(order[pos[keep]])))
++        self.neighbors[size] = pairs
++        return pairs
++
++
++class SubMConv3d(nn.Module):
++    """Submanifold convolution using the checkpoint's [out, X, Y, Z, in] weights."""
++    def __init__(self, in_channels, out_channels, kernel_size, bias=True,
++                 padding=0, indice_key=None):
++        super().__init__()
++        self.kernel_size = kernel_size
++        self.weight = nn.Parameter(torch.empty(out_channels, kernel_size,
++                                              kernel_size, kernel_size, in_channels))
++        self.bias = nn.Parameter(torch.empty(out_channels)) if bias else None
++
++    def forward(self, tensor):
++        x = tensor.features
++        kernel = self.weight.flatten(1, 3).permute(1, 2, 0)
++        size = self.kernel_size
++        out = x @ kernel[size**3 // 2]
++        if self.bias is not None:
++            out += self.bias
++        for ijk, dest, source in tensor.neighbor_pairs(size):
++            contribution = x.index_select(0, source) @ kernel[ijk]
++            out.index_add_(0, dest, contribution)
++        return tensor.replace_feature(out)
+diff --git a/unirig/ptv3_encoder.py b/unirig/ptv3_encoder.py
+--- a/unirig/ptv3_encoder.py
++++ b/unirig/ptv3_encoder.py
+@@ -2 +2 @@
+-Point Transformer V3 encoder — ComfyUI-native.
++Point Transformer V3 encoder — CPU inference.
+@@ -8,2 +8 @@
+-SerializedAttention uses dispatch_varlen_attention (native, no external deps).
+-Backend priority: sage2 > flash > xformers > sdpa.
++Serialized attention uses CPU SDPA on padded windows.
+@@ -25,2 +24,2 @@
+-import spconv.pytorch as spconv
+-import torch_scatter
++from .point_ops import SubMConv3d, SparseConvTensor
++from .point_ops import segment_csr
+@@ -28 +26,0 @@
+-from timm.models.layers import DropPath
+@@ -31,3 +28,0 @@
+-import comfy.ops
+-import comfy.utils
+-from comfy_sparse_attn import dispatch_varlen_attention
+@@ -108 +103 @@
+-                min_coord = torch_scatter.segment_csr(self.coord, idx_ptr, reduce="min")
++                min_coord = segment_csr(self.coord, idx_ptr, reduce="min")
+@@ -149 +144 @@
+-            min_coord = torch_scatter.segment_csr(self.coord, idx_ptr, reduce="min")
++            min_coord = segment_csr(self.coord, idx_ptr, reduce="min")
+@@ -161 +156 @@
+-        sparse_conv_feat = spconv.SparseConvTensor(
++        sparse_conv_feat = SparseConvTensor(
+@@ -224 +219 @@
+-            elif spconv.modules.is_spconv_module(module):
++            elif isinstance(module, SubMConv3d):
+@@ -237 +232 @@
+-                elif isinstance(input, spconv.SparseConvTensor):
++                elif isinstance(input, SparseConvTensor):
+@@ -276 +271 @@
+-            operations = comfy.ops.disable_weight_init
++            operations = nn
+@@ -452,6 +447,6 @@
+-            qkv_packed = qkv.reshape(-1, 3, H, C // H)
+-            q, k, v = qkv_packed.unbind(dim=1)  # each [T, H, D]
+-            feat = dispatch_varlen_attention(
+-                q, k, v, cu_seqlens, cu_seqlens,
+-                self.patch_size, self.patch_size,
+-            ).reshape(-1, C)
++            # The CPU runner sends one shape. Padding above gives uniform
++            # windows or one short window for meshes with < K points.
++            width = min(K, qkv.shape[0])
++            q, k, v = qkv.reshape(-1, width, 3, H, C // H).permute(2, 0, 3, 1, 4)
++            feat = nn.functional.scaled_dot_product_attention(q, k, v)
++            feat = feat.transpose(1, 2).reshape(-1, C)
+@@ -534 +529 @@
+-            spconv.SubMConv3d(
++            SubMConv3d(
+@@ -578 +573 @@
+-            DropPath(drop_path) if drop_path > 0.0 else nn.Identity()
++            nn.Identity()
+@@ -680 +675 @@
+-            feat=torch_scatter.segment_csr(
++            feat=segment_csr(
+@@ -683 +678 @@
+-            coord=torch_scatter.segment_csr(
++            coord=segment_csr(
+@@ -732 +727 @@
+-            conv=spconv.SubMConv3d(
++            conv=SubMConv3d(
+@@ -797 +792 @@
+-            operations = comfy.ops.disable_weight_init
++            operations = nn
+@@ -807 +802 @@
+-            log.warning("WARNING: use BatchNorm in ptv3obj !!!")
++            log.debug("Using checkpoint BatchNorm for PTv3")
+@@ -884 +879 @@
+-        checkpoint = comfy.utils.load_torch_file(pretrained_path)
++        checkpoint = torch.load(pretrained_path, map_location="cpu", weights_only=True)
+diff --git a/unirig/tokenizer_part.py b/unirig/tokenizer_part.py
+--- a/unirig/tokenizer_part.py
++++ b/unirig/tokenizer_part.py
+@@ -233 +233 @@
+-                log.warning("WARNING: No parts generated and cannot auto-infer (cls='%s' not in parts_order or cls is None)", cls)
++                log.debug("Using generic names for class %s", cls)
+diff --git a/unirig/tokenizer_spec.py b/unirig/tokenizer_spec.py
+--- a/unirig/tokenizer_spec.py
++++ b/unirig/tokenizer_spec.py
+@@ -219 +219,3 @@
+-                d = bones[i, 3:] + np.array([0., 0., extrude_scale * av_len])
++                # d is a displacement. The common expression below adds the
++                # head and scales the extrusion exactly once.
++                d = np.array([0., 0., av_len])
+diff --git a/unirig/unirig_ar.py b/unirig/unirig_ar.py
+--- a/unirig/unirig_ar.py
++++ b/unirig/unirig_ar.py
+@@ -2 +2 @@
+-UniRig autoregressive skeleton predictor — ComfyUI-native.
++UniRig autoregressive skeleton predictor — CPU inference.
+@@ -19 +18,0 @@
+-import comfy.ops
+@@ -33,9 +31,0 @@
+-
+-# Check flash_attn availability
+-try:
+-    import flash_attn
+-    FLASH_ATTN_AVAILABLE = True
+-except ImportError:
+-    FLASH_ATTN_AVAILABLE = False
+-    log.info("flash_attn not available for AR model, using standard PyTorch attention (slower but functional)")
+-
+@@ -64 +54 @@
+-            operations = comfy.ops.disable_weight_init
++            operations = nn
+@@ -72,11 +61,0 @@
+-        _d = llm.copy()
+-        _d['vocab_size'] = self.tokenizer.vocab_size
+-
+-        # Remove flash_attention_2 requirement if flash_attn is not available
+-        if not FLASH_ATTN_AVAILABLE and '_attn_implementation' in _d:
+-            original_impl = _d['_attn_implementation']
+-            _d.pop('_attn_implementation')
+-            log.info("Removed '%s' from config, using default attention", original_impl)
+-        elif FLASH_ATTN_AVAILABLE:
+-            log.info("Using flash_attention_2")
+-
+@@ -85 +64 @@
+-        config_dict['vocab_size'] = _d['vocab_size']
++        config_dict['vocab_size'] = self.tokenizer.vocab_size
+@@ -88 +67 @@
+-        llm_config.torch_dtype = torch.float32
++        llm_config._attn_implementation = "sdpa"
+diff --git a/unirig/unirig_skin.py b/unirig/unirig_skin.py
+--- a/unirig/unirig_skin.py
++++ b/unirig/unirig_skin.py
+@@ -2 +2 @@
+-UniRig skinning weight predictor — ComfyUI-native.
++UniRig skinning weight predictor — CPU inference.
+@@ -10 +10 @@
+-using ComfyUI attention dispatch.
++using PyTorch SDPA.
+@@ -19,5 +19,4 @@
+-import torch_scatter
+-
+-import comfy.ops
+-
+-from .attention import comfy_attention_flat
++from .point_ops import segment_csr
++
++
++from .attention import attention_flat
+@@ -98 +97 @@
+-        attn_out = comfy_attention_flat(q_proj, k_proj, v_proj, heads=self.num_heads)
++        attn_out = attention_flat(q_proj, k_proj, v_proj, heads=self.num_heads)
+@@ -214 +213 @@
+-            operations = comfy.ops.disable_weight_init
++            operations = nn
+@@ -331 +330 @@
+-        min_coord = torch_scatter.segment_csr(vertices.reshape(-1, 3), idx_ptr, reduce="min")
++        min_coord = segment_csr(vertices.reshape(-1, 3), idx_ptr, reduce="min")
+@@ -352 +351 @@
+-                'offset': torch.tensor(batch['offset']),
++                'offset': batch['offset'],

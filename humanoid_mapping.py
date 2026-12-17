@@ -2,6 +2,13 @@
 
 
 def infer_positions(positions, parents, low, high):
+    """Keep the original fit first, with a stricter hierarchy test for stylized bipeds."""
+    from mac_humanoid import infer_stylized
+    return (_infer_positions(positions, parents, low, high)
+            or infer_stylized(positions, parents, low, high))
+
+
+def _infer_positions(positions, parents, low, high):
     """Infer a conservative upright humanoid map from Y-up world joint heads.
 
     This CPU-only counterpart is used by animation transfer without importing
@@ -110,6 +117,11 @@ def infer_positions(positions, parents, low, high):
         return {}
 
 def infer(arm,low,high):
+    from mac_humanoid import infer_blender
+    return _infer(arm, low, high) or infer_blender(arm, low, high)
+
+
+def _infer(arm,low,high):
     bones=list(arm.data.bones);height=high.z-low.z
     world={b.name:(arm.matrix_world@b.head_local,arm.matrix_world@b.tail_local) for b in bones}
     roots=[b for b in bones if not b.parent]

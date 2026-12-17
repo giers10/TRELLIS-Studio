@@ -71,7 +71,7 @@ def gpu_description():
         name,memory=value.rsplit(',',1)
         return f'{name.strip()} · {round(float(memory)/1024,1):g} GB'
     except (OSError,ValueError,subprocess.SubprocessError,IndexError):return 'No NVIDIA GPU detected'
-GPU_DESCRIPTION=gpu_description()
+GPU_DESCRIPTION="Apple Silicon · CPU rigging" if sys.platform=="darwin" else gpu_description()
 # Server workspaces each use their own application state and paths.
 WORKSPACE_CONFIG = globals().get('WORKSPACE_CONFIG', {})
 workspace_environment = {} if (ROOT / '.trellis-setup-test').is_file() else os.environ
@@ -184,8 +184,8 @@ def job_path(identifier):
     if not folder.is_dir(): raise HTTPException(404)
     return folder
 
-PREPARED_OUTPUT_KINDS = ('unirig', 'animation_copy', 'texture_projection', 'baked_game_copy',
-                         'multiview_texture_refinement', 'reference_retexture', 'face_refinement', 'sculpt_copy', 'reduce', RIG_REFINEMENT)
+PREPARED_OUTPUT_KINDS = ('metal', 'unirig', 'animation_copy', 'texture_projection', 'baked_game_copy',
+                         'multiview_texture_refinement', 'reference_retexture', 'face_refinement', 'sculpt_copy', 'reduce', 'requad', RIG_REFINEMENT)
 
 
 def prepared_output_ready(settings, status):
@@ -390,6 +390,11 @@ def status():
         'pixal3d_single': pixal3d.get('single_image', dict(ready=False, message='Install Pixal3D Single Image.')),
         'pixal3d': {key: pixal3d[key] for key in ('ready', 'message')},
     }
+    if sys.platform=='darwin' and not WORKSPACE_CONFIG and not ready:
+        generation_methods['trellis2']['message']='Use Image to 3D in Workshop for TRELLIS.2 on Metal.'
+    if sys.platform=='darwin' and not WORKSPACE_CONFIG:
+        from mac_metal import availability as metal_availability
+        generation_methods['metal']=metal_availability()
     return dict(ready=ready, gpu=GPU_DESCRIPTION, ram_free_gib=round(psutil.virtual_memory().available/1024**3,1),
                 active=ACTIVE if PROCESS is not None and PROCESS.poll() is None else TERRAIN_ACTIVE,
                 export_active=EXPORT_PROCESS is not None and EXPORT_PROCESS.poll() is None,
@@ -401,14 +406,23 @@ def status():
                 texture_methods=dict(trellis=dict(available=True, reason=''),
                                      multiview=multiview_texture_capability(), ultratex=ultratex_texture_capability()),
                 edition='server' if WORKSPACE_CONFIG else 'desktop',
-                features=['library','metadata','trash','blender_export','uv_preview','resolution_choice','advanced_controls','generation_profiles','model_import','unirig','rig_landmarks','rig_profiles',RIG_REFINEMENT,'creature_rig','creature_motions','print_copy','asset_taxonomy','comparison','diagnostics','target_exports','batch_actions','generation_queue','collections','version_history','lods','game_preparation','motion_tools','animation_batch','animation_clip_removal','save_imported_animation','generated_animations','presentation','library_turntable','collection_transfer','rest_api_v1','mcp','refinish','repair_surface','hd_reconstruction','hd_master_finishing','pixal3d_multiview','pixal3d_face_projection','texture_projection','reference_retexture','multiview_texture_refinement','baked_game_copy','face_refinement','sculpt_workshop','reduce_mesh'], rig_profiles=['advanced'], texture_sizes=textures,supported_resolutions=resolutions)
+                features=['library','metadata','trash','blender_export','uv_preview','resolution_choice','advanced_controls','generation_profiles','model_import','unirig','rig_landmarks','rig_profiles',RIG_REFINEMENT,'creature_rig','creature_motions','print_copy','asset_taxonomy','comparison','diagnostics','target_exports','batch_actions','generation_queue','collections','version_history','lods','game_preparation','motion_tools','animation_batch','animation_clip_removal','save_imported_animation','generated_animations','presentation','library_turntable','collection_transfer','rest_api_v1','mcp','refinish','repair_surface','hd_reconstruction','hd_master_finishing','pixal3d_multiview','pixal3d_face_projection','texture_projection','reference_retexture','multiview_texture_refinement','baked_game_copy','face_refinement','sculpt_workshop','reduce_mesh']+(['requad'] if sys.platform=='darwin' and not WORKSPACE_CONFIG else []), rig_profiles=['advanced'], texture_sizes=textures,supported_resolutions=resolutions)
+
+def local_unirig_status():
+    if sys.platform == 'darwin':
+        from mac_unirig import availability
+        return availability()
+    try:
+        runtime = json.loads((ROOT/'logs'/'components.json').read_text(encoding='utf-8-sig'))
+    except (OSError,ValueError):
+        runtime = {}
+    return runtime.get('unirig',{'ready':False,'message':'Run Open TRELLIS.cmd to check UniRig.'})
+
 
 @app.get('/api/components')
 def components():
-    try: runtime=json.loads((ROOT/'logs'/'components.json').read_text(encoding='utf-8-sig'))
-    except (OSError,ValueError): runtime={}
     blender=bool(find_blender())
-    unirig=runtime.get('unirig',{'ready':False,'message':'Run Open TRELLIS.cmd to check UniRig.'})
+    unirig=local_unirig_status()
     if message := guided_install_failure('unirig', runtime_ready=unirig.get('ready') is True,
                                          runtime_reason=unirig.get('message', '')):
         unirig=dict(ready=False,message=message)
@@ -433,7 +447,7 @@ def installation_observations():
     for profile_id in PROFILE_OPTIONS:
         observe(profile_id, lambda key=profile_id: workflow_capability(key, texture_method='ultratex'), 'available')
     try:
-        cached = json.loads((ROOT/'logs/components.json').read_text(encoding='utf-8-sig')).get('unirig', {})
+        cached = local_unirig_status()
         if type(cached.get('ready')) is bool:
             observations['unirig'] = dict(ready=cached['ready'], reason=cached.get('message', ''))
     except (OSError, ValueError, AttributeError):
@@ -495,6 +509,153 @@ def require_idle():
     if SHUTTING_DOWN:raise HTTPException(503,'Studio is stopping.')
     if TERRAIN_ACTIVE or (PROCESS is not None and PROCESS.poll() is None):
         raise HTTPException(409,'Wait for the current computation to finish.')
+
+@app.get('/api/jobs/{identifier}/requad/edges')
+def requad_edges(identifier: str):
+    if WORKSPACE_CONFIG or sys.platform != 'darwin':
+        raise HTTPException(404)
+    folder=job_path(identifier)
+    path=folder/'requad-edges.bin'
+    info=job_record(folder)
+    if (info['state']!='done' or info['settings'].get('source_kind')!='requad'
+            or path.is_symlink() or not path.is_file()
+            or path.stat().st_size != (info.get('result') or {}).get('quad_edges',0)*24):
+        raise HTTPException(404)
+    return FileResponse(path,media_type='application/octet-stream')
+
+
+@app.get('/api/jobs/{identifier}/requad')
+def requad_info(identifier: str):
+    if WORKSPACE_CONFIG or sys.platform != 'darwin':
+        raise HTTPException(404)
+    from mac_requad import inspect_source
+    from mac_metal import requad_views
+    source = job_path(identifier)
+    try:
+        record = job_record(source)
+        if record['state'] != 'done':
+            raise ValueError('Select a completed model.')
+        return dict(inspect_source(source/'model.glb'), project_views=requad_views(source,record['settings']))
+    except (OSError, ValueError, KeyError) as error:
+        return dict(supported=False, project_views=[],
+                    reason=str(error) if isinstance(error,ValueError) else 'Cannot read this mesh.')
+
+
+@app.post('/api/jobs/{identifier}/requad',status_code=202)
+async def remesh_quads(identifier: str, request: Request):
+    if WORKSPACE_CONFIG or sys.platform != 'darwin':
+        raise HTTPException(404)
+    from mac_requad import MIN_QUADS, MAX_QUADS
+    from mac_metal import projection_choice, projection_source, stage_views
+    payload = await rig_json(request, 1024)
+    if (not isinstance(payload,dict) or set(payload)-{'target_quads','clean_shells','project_views'} or 'target_quads' not in payload
+            or type(payload.get('clean_shells',True)) is not bool
+            or type(payload['target_quads']) is not int
+            or not MIN_QUADS <= payload['target_quads'] <= MAX_QUADS):
+        raise HTTPException(400, f'Choose between {MIN_QUADS:,} and {MAX_QUADS:,} quads.')
+    async with LOCK:
+        require_idle()
+        source = job_path(identifier)
+        info = requad_info(identifier)
+        if not info['supported']:
+            raise HTTPException(400, info['reason'])
+        record = job_record(source)
+        roles = info['project_views']
+        try:
+            project_views = projection_choice(payload, roles)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        donor = projection_source(source,record['settings']) if project_views else source/'model.glb'
+        name = record['settings']['name']
+        label = record['metadata'].get('display_name') or name
+        target = OUTPUT / uuid.uuid4().hex
+        with TemporaryDirectory(prefix='.requad-',dir=OUTPUT) as temp:
+            staged = Path(temp)/target.name
+            staged.mkdir()
+            await asyncio.to_thread(shutil.copy2,donor,staged/'source.glb')
+            if roles:
+                await asyncio.to_thread(stage_views, source, staged, roles)
+            elif (source/'input.png').is_file() and not (source/'input.png').is_symlink():
+                shutil.copy2(source/'input.png',staged/'input.png')
+            write_json(staged/'metadata.json',dict(display_name=label[:70]+' · ReQuad',
+                       review_state='review',favorite=False,tags=['ReQuad']))
+            write_json(staged/'settings.json',dict(name=name[:48]+'-requad',created=time.time(),
+                       asset_type='imported',source_kind='requad',parent_id=identifier,
+                       project_views=project_views,metal_views=roles,
+                       metal_source=record['settings'].get('source_kind')=='metal',
+                       surface_cleanup=record['settings'].get('surface_cleanup'),
+                       preparation=payload,animation_clips=[],height_m=record['settings'].get('height_m',0),
+                       texture_size=record['settings'].get('texture_size',0)))
+            write_json(staged/'status.json',dict(state='queued',stage='Waiting for ReQuad',
+                                                 operation='requad',progress=0))
+            staged.rename(target)
+        try:
+            launch_worker(target,'mac_requad.py')
+        except OSError as exc:
+            write_json(target/'status.json',dict(state='error',stage='ReQuad launch failed',progress=0))
+            raise HTTPException(503,'Could not start ReQuad.') from exc
+        return dict(id=target.name)
+
+
+@app.post('/api/mac/generate', status_code=202, include_in_schema=False)
+async def generate_metal(image: UploadFile=File(...), name: str=Form('Model'), options: str=Form('{}'),
+                         left: UploadFile | None=File(None), back: UploadFile | None=File(None),
+                         right: UploadFile | None=File(None)):
+    if sys.platform != 'darwin' or WORKSPACE_CONFIG:
+        raise HTTPException(404)
+    from mac_metal import create_job
+    async with LOCK:
+        require_idle()
+        return await create_job(OUTPUT, read_generation_image, launch_worker, name, options,
+                                dict(front=image,left=left,back=back,right=right))
+
+
+# Local shortcut to the last autosave from the separate Metal application.
+def recent_metal_output():
+    if WORKSPACE_CONFIG or sys.platform != 'darwin':
+        return None
+    home = Path.home() / 'Library/Application Support/trellis-studio'
+    try:
+        config = json.loads((home/'config.json').read_text())
+        folder = Path(config.get('outputDir') or home/'output')
+        if not folder.is_absolute() or not folder.is_dir():
+            return None
+        files = []
+        for path in folder.glob('*.glb'):
+            if path.name.startswith('.') or path.is_symlink() or not path.is_file():
+                continue
+            stat = path.stat()
+            if 20 < stat.st_size <= MAX_BYTES:
+                files.append((stat.st_mtime_ns, path, stat.st_size))
+        if files:
+            modified, path, size = max(files)
+            token = hashlib.sha256(f'{path}|{modified}|{size}'.encode()).hexdigest()
+            return path, token
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+@app.get('/api/mac/trellis-output', include_in_schema=False)
+def metal_output():
+    last = recent_metal_output()
+    if not last:
+        return {'available': False}
+    return {'available': True, 'name': last[0].name, 'revision': last[1]}
+
+
+@app.post('/api/mac/trellis-output/{revision}', status_code=201, include_in_schema=False)
+async def import_metal_output(revision: str):
+    last = recent_metal_output()
+    if not last or revision != last[1]:
+        raise HTTPException(409, 'The latest model changed. Reopen Import and choose the model again.')
+    source = last[0]
+    try:
+        stream = os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), 'rb')
+    except OSError as error:
+        raise HTTPException(409, 'Cannot read this Trellis Studio output.') from error
+    with stream:
+        return await import_model(model=UploadFile(filename=source.name, file=stream), name=source.stem[:80])
+
 
 @app.post('/api/import',status_code=201)
 async def import_model(model: UploadFile=File(...), name: str=Form('')):
@@ -573,7 +734,10 @@ async def rig_model(identifier: str, request: Request):
     from rig_landmarks import validate_rig_options
 
     try:
-        options = validate_rig_options(await rig_json(request, 16 * 1024))
+        request_options = await rig_json(request, 16 * 1024)
+        # With no orientation overrides, the Mac worker binds in the original model frame.
+        automatic = sys.platform == 'darwin' and request_options == {'automatic': True}
+        options = {} if automatic else validate_rig_options(request_options)
     except (ValueError, TypeError) as error:
         raise HTTPException(400, str(error) or 'Invalid rig options.') from error
     creature = options.get('mode') == 'creature'
@@ -596,8 +760,13 @@ async def rig_model(identifier: str, request: Request):
             raise HTTPException(409, 'Open the original unrigged model to create this rig.')
         if skinned and options.get('landmarks'):
             raise HTTPException(409, 'This model already has a skeleton. Landmark placement requires an unrigged copy.')
-        if not components()['unirig'].get('ready') or not find_blender():
-            raise HTTPException(503, 'UniRig or Blender is unavailable. Run Open TRELLIS.cmd and check its diagnostic log.')
+        if automatic and skinned:
+            raise HTTPException(409, 'Choose the original model without a skeleton.')
+        if not find_blender():
+            raise HTTPException(503, 'Blender is unavailable. Check the Blender installation.')
+        rig_status = components()['unirig']
+        if not rig_status.get('ready'):
+            raise HTTPException(503, rig_status.get('message') or 'UniRig is unavailable.')
         destination = OUTPUT / uuid.uuid4().hex
         source_settings = record['settings']
         label = record['metadata'].get('display_name') or source_settings['name']
@@ -609,11 +778,26 @@ async def rig_model(identifier: str, request: Request):
         with TemporaryDirectory(prefix='.rig-', dir=OUTPUT) as temporary:
             staged = Path(temporary)
             await asyncio.to_thread(shutil.copy2, model, staged / 'source.glb')
+            if source_settings.get('source_kind')=='requad':
+                if not (source/'model.blend').is_file():
+                    raise HTTPException(409, 'The ReQuad Blender source is missing. Remesh the original again.')
+                await asyncio.to_thread(shutil.copy2, source/'model.blend', staged/'requad-source.blend')
+                settings['quads'] = source_settings.get('quads')
+                if source_settings.get('material_transfer'):
+                    settings['material_transfer'] = source_settings['material_transfer']
             if creature:
                 digest = await asyncio.to_thread(rig_digest, staged / 'source.glb')
                 settings.update(creature_phase='draft', rig_source_sha256=digest)
             reference = source / 'input.png'
-            if reference.is_file() and reference.resolve() == reference:
+            if sys.platform == 'darwin' and source_settings.get('source_kind') in ('metal','requad'):
+                from mac_metal import saved_views, stage_views
+                roles = saved_views(source,source_settings)
+                await asyncio.to_thread(stage_views, source, staged, roles)
+                settings.update({key:source_settings[key] for key in ('project_views','reference_projection',
+                                                                      'surface_cleanup','topology_repair')
+                                 if key in source_settings})
+                settings['metal_views'] = roles
+            if not (staged/'input.png').exists() and reference.is_file() and reference.resolve() == reference:
                 await asyncio.to_thread(shutil.copy2, reference, staged / 'input.png')
             write_json(staged / 'settings.json', settings)
             write_json(staged / 'metadata.json', dict(display_name=label[:80-len(suffix)] + suffix,
@@ -733,7 +917,7 @@ def stage_animation_copy(source, record, clips):
     with TemporaryDirectory(prefix='.animation-copy-', dir=OUTPUT) as temporary:
         staged = Path(temporary)
         shutil.copy2(source/'model.glb', staged/'source.glb')
-        for filename in (*REFERENCE_FILES, 'physics.json', 'lod-manifest.json', 'motion-report.json'):
+        for filename in (*REFERENCE_FILES, 'physics.json', 'lod-manifest.json', 'motion-report.json', 'requad-source.blend'):
             if (source/filename).is_file():
                 shutil.copy2(source/filename, staged/filename)
         for directory in ('LODs', 'Collisions'):
@@ -1603,6 +1787,10 @@ async def create_export(request: Request):
                 path=folder/name
                 if path.is_file():
                     shutil.copy2(path,snapshot/name)
+            if target == 'blender':
+                native = 'model.blend' if record['settings'].get('source_kind')=='requad' else 'requad-source.blend'
+                if (folder/native).is_file():
+                    shutil.copy2(folder/native,snapshot/'requad-source.blend')
             for name,key in [('settings.json','settings'),('metadata.json','metadata')]:write_json(snapshot/name,record[key])
             if (folder/'Diagnostics/report.json').is_file():shutil.copy2(folder/'Diagnostics/report.json',snapshot/'diagnostics.json')
         if target=='library':
@@ -2096,6 +2284,22 @@ async def cancel(identifier: str):
         return await cancel_animation_operation(identifier)
     folder = job_path(identifier)
     record=job_record(folder)
+    if record['settings'].get('auto_rig') and record.get('operation') == 'metal':
+        # The same ID spans generation, remeshing and skinning. Never cancel
+        # a later operation or replace a rig that finished during a request.
+        async with LOCK:
+            status = read_workspace_json(folder/'status.json', {})
+            if (ACTIVE == identifier and status.get('state') in ('running','queued')
+                    and status.get('operation') == 'metal' and PROCESS is not None and PROCESS.poll() is None):
+                await asyncio.to_thread(stop_worker)
+                if LOG_HANDLE:
+                    LOG_HANDLE.close()
+                    LOG_HANDLE = None
+                status = read_workspace_json(folder/'status.json', {})
+                if status.get('state') in ('running','queued'):
+                    status.update(state='cancelled',stage='Automatic rigging cancelled',progress=0)
+                    write_json(folder/'status.json',status)
+        return {'ok':True}
     if record['settings'].get('source_kind') == 'face_refinement':
         from face_refine_api import clear_copy_inputs
         async with LOCK:
