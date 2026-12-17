@@ -15,7 +15,32 @@ def _source_world(obj):
     return _source_world(obj.parent) @ obj.matrix_parent_inverse @ obj.matrix_basis
 
 
-def _geometry(obj, matrix, names=None):
+def _imported_triangles(mesh, triangles, ids):
+    """Mirror Blender's glTF duplicate-face removal for correspondence only.
+
+    Adjacent polygons can tessellate to the same triangle. Blender keeps
+    one copy when it validates the imported mesh. A UV, normal or material
+    seam gives the exporter distinct corners, which must still match in full.
+    """
+    keys = np.column_stack((ids, np.sort(triangles, axis=1)))
+    _, groups, counts = np.unique(keys, axis=0, return_inverse=True, return_counts=True)
+    keep = np.ones(len(triangles), dtype=bool)
+    seen = set()
+    normals = mesh.corner_normals
+    layers = [layer.uv for layer in mesh.uv_layers]
+    for i in np.flatnonzero(counts[groups.ravel()] > 1):
+        loops = mesh.loop_triangles[int(i)].loops
+        corners = tuple(sorted((vertex, tuple(normals[loop].vector),
+                                tuple(tuple(layer[loop].vector) for layer in layers))
+                               for vertex, loop in zip(triangles[i], loops)))
+        key = (ids[i], corners)
+        if key in seen:
+            keep[i] = False
+        seen.add(key)
+    return keep
+
+
+def _geometry(obj, matrix, names=None, *, companion_count=None):
     mesh = obj.data
     if mesh.shape_keys:
         raise ValueError(f'ReQuad cannot replace shape keys on {obj.name}.')
@@ -30,6 +55,10 @@ def _geometry(obj, matrix, names=None):
     ids = np.empty(len(triangles), dtype=np.int32)
     mesh.loop_triangles.foreach_get('vertices', triangles.ravel())
     mesh.loop_triangles.foreach_get('material_index', ids)
+    if companion_count is not None and companion_count < len(triangles):
+        keep = _imported_triangles(mesh, triangles, ids)
+        if np.count_nonzero(keep) == companion_count:
+            triangles, ids = triangles[keep], ids[keep]
     slots = []
     for slot in obj.material_slots:
         if slot.link != 'DATA' or slot.material is None:
@@ -76,7 +105,7 @@ def _fit(pairs):
     return transform, tolerance
 
 
-def _correspondence(a, b, transform, tolerance, name):
+def _correspondence(a, b, transform, tolerance, name, source_mesh):
     points, src, ids, _ = a
     target, dst, _, _ = b
     points = points @ transform[:3, :3].T + transform[:3, 3]
@@ -84,9 +113,10 @@ def _correspondence(a, b, transform, tolerance, name):
         # Fast path, also unambiguous at coincident vertices on separate UV islands.
         source_idx, target_idx = src.ravel(), dst.ravel()
     else:
-        tree = KDTree(len(points))
-        for index, co in enumerate(points):
-            tree.insert(co, index)
+        surface = np.unique(src)
+        tree = KDTree(len(surface))
+        for index in surface:
+            tree.insert(points[index], int(index))
         tree.balance()
         target_idx = np.arange(len(target), dtype=np.int32)
         source_idx = np.empty(len(target), dtype=np.int32)
@@ -104,8 +134,24 @@ def _correspondence(a, b, transform, tolerance, name):
             raise ValueError(f'ReQuad topology or per-face material mismatch on {name}.')
     mapping = np.full(len(points), -1, dtype=np.int32)
     mapping[source_idx] = target_idx
-    if np.any(mapping < 0) or len(np.unique(target_idx)) != len(target):
+    if np.any(mapping[src] < 0) or len(np.unique(target_idx)) != len(target):
         raise ValueError(f'ReQuad cannot match all vertices of {name} to the original mesh.')
+    # glTF omits wire edges. Preserve a native dangling edge by giving its
+    # tip the skin of its sole attached surface vertex. Never infer weights
+    # for surface vertices, disconnected islands or ambiguous wire bridges.
+    missing = np.flatnonzero(mapping < 0)
+    if len(missing):
+        anchors = {int(i): [] for i in missing}
+        for edge in source_mesh.edges:
+            left, right = edge.vertices
+            if left in anchors:
+                anchors[left].append(right)
+            if right in anchors:
+                anchors[right].append(left)
+        for i, neighbours in anchors.items():
+            if len(neighbours) != 1 or neighbours[0] in anchors:
+                raise ValueError(f'ReQuad cannot bind an unattached wire vertex on {name}.')
+            mapping[i] = mapping[neighbours[0]]
     # glTF seam splits must not disagree about the skin of a shared vertex.
     parents = np.full(len(target), -1, dtype=np.int32)
     parents[target_idx] = source_idx
@@ -178,8 +224,9 @@ def restore_quads(scene, source_blend: Path, *, export_materials=None) -> int:
         quads = 0
         for name, source in sources.items():
             target = targets[name]
-            native = _geometry(source, _source_world(source), names_by_material)
             rigged = _geometry(target, target.matrix_world)
+            native = _geometry(source, _source_world(source), names_by_material,
+                               companion_count=len(rigged[1]))
             if native[3] != rigged[3]:
                 raise ValueError(f'ReQuad material or triangle count mismatch on {name}: '
                                  f'native {native[3]}, glTF {rigged[3]}.')
@@ -190,7 +237,7 @@ def restore_quads(scene, source_blend: Path, *, export_materials=None) -> int:
         transform, tolerance = _fit(pairs)
         # Prepare every replacement on unlinked objects before touching the rig.
         for source, target, native, rigged in pairs:
-            mapping, parents = _correspondence(native, rigged, transform, tolerance, target.name)
+            mapping, parents = _correspondence(native, rigged, transform, tolerance, target.name, source.data)
             if source.data.users > 1:
                 source.data = source.data.copy()
             local = target.matrix_world.inverted() @ Matrix(transform.tolist()) @ _source_world(source)

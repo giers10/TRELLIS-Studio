@@ -52,6 +52,60 @@ def fixture(folder):
     bpy.ops.export_scene.gltf(filepath=str(folder / 'source.glb'), export_format='GLB', export_animations=False)
 
 
+def correspondence_tests(folder):
+    """Reproduce Blender dropping a duplicate loop triangle and a wire tip."""
+    from requad_restore import restore_quads
+    from requad_runtime import record_native
+    native = folder / 'overlap.blend'
+    preview = folder / 'overlap.glb'
+    points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1)]
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def save(wires, *, seam=False, flipped=False):
+        mesh = bpy.data.meshes.new('Overlap')
+        mesh.from_pydata(points, wires, [(0, 1, 2, 3), (0, 2, 1) if flipped else (0, 1, 2)])
+        if seam:
+            mesh.uv_layers.new().uv[-1].vector = (.25, .75)
+        obj = bpy.data.objects.new('Overlap', mesh)
+        bpy.data.libraries.write(str(native), {obj})
+        record_native(native)
+        return obj
+
+    wire = [(0, 4)]
+    src = save(wire)
+    bpy.context.scene.collection.objects.link(src)
+    bpy.ops.export_scene.gltf(filepath=str(preview), export_format='GLB', export_animations=False)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(preview))
+    target, = bpy.context.scene.objects
+    original = target.data
+    assert len(original.vertices) == 4 and len(original.polygons) == 2
+    group = target.vertex_groups.new(name='Anchor')
+    root, = [v.index for v in original.vertices if v.co.length < 1e-6]
+    group.add([root], .75, 'REPLACE')
+    for edges, kwargs in [(wire, dict(seam=True)), (wire, dict(flipped=True)),
+                          ([], {}), (wire + [(1, 4)], {})]:
+        save(edges, **kwargs)
+        try:
+            restore_quads(bpy.context.scene, native)
+        except ValueError:
+            assert target.data == original
+        else:
+            raise AssertionError('A distinct face or ambiguous wire must not match.')
+    save(wire)
+    assert restore_quads(bpy.context.scene, native) == 1
+    assert len(target.data.vertices) == 5 and len(target.data.polygons) == 2
+    assert target.vertex_groups['Anchor'].weight(4) == .75
+    with native.open('ab') as stream:
+        stream.write(b'modified')
+    try:
+        restore_quads(bpy.context.scene, native)
+    except ValueError as exc:
+        assert 'locally generated' in str(exc)
+    else:
+        raise AssertionError('Modified Blender sources must still be rejected.')
+
+
 def verify(folder):
     result = json.loads((folder / 'result.json').read_text())
     bpy.ops.wm.open_mainfile(filepath=str(folder / 'model.blend'), load_ui=False, use_scripts=False)
@@ -88,6 +142,7 @@ def verify(folder):
         pass
     else:
         raise AssertionError('Changed geometry must not receive the old quad mesh.')
+    correspondence_tests(folder)
 
 
 mode, directory = sys.argv[sys.argv.index('--') + 1:]
