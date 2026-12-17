@@ -89,9 +89,10 @@ transfer. Setup discovers standard Blender installations and can prepare a
 private portable copy on the hardware page. A Workshop-only
 installation works without Blender. Texture projection runs on the CPU.
 
-Collection cards use two saved WebP renders. Studio creates them in an
-installed Edge, Chrome or Chromium renderer on the host while compute jobs
-are idle. Until a preview pair is ready, the card displays its reference image.
+Collection cards use two saved WebP renders. By default Studio creates
+them with Edge, Chrome or Chromium on the host while compute jobs are idle.
+Hosts without a compatible browser can [opt into Blender previews](../INSTALLATION.md#collection-previews).
+Until a preview pair is ready, the card displays its reference image.
 
 **HD Master Finishing** supports Studio 768 on a host with the TRELLIS.2
 runtime and a compatible saved source. WTiVo 1024 requires Blender and a

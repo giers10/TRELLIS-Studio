@@ -111,7 +111,7 @@ In the 3D preview, open **Material** next to **Prepare** to adjust roughness and
 
 Compare, LOD inspection, Game preparation, Motion workshop and the Refine face 3D view use the same adjustments. Switch on **Original materials** in an inspection to see the source surface.
 
-Move the pointer across a model card to compare its textured and clay renders at the same angle. When the card has keyboard focus, use the left and right arrow keys. Studio saves two WebP images per model revision. It builds missing pairs for existing models while compute jobs are idle, using Edge, Chrome or Chromium on the host. The card displays its reference image while the renders are pending or unavailable. Opening the model loads the GLB in the 3D viewer. [Browser requirements](docs/WINDOWS_SETUP.md)
+Move the pointer across a model card to compare its textured and clay renders at the same angle. When the card has keyboard focus, use the left and right arrow keys. Studio saves two WebP images per model revision. It builds missing pairs while compute jobs are idle, using Edge, Chrome or Chromium on the host by default. Hosts without Chromium can opt into [Blender previews](INSTALLATION.md#collection-previews). The card displays its reference image while the renders are pending or unavailable. Opening the model loads the GLB in the 3D viewer. [Browser requirements](docs/WINDOWS_SETUP.md)
 
 In **Present your model**, **Save card turntable** records a compact six-second video for the selected model. A previous recording can be used if it fits the 6 MiB limit. Use the card's play control to watch a saved turntable.
 

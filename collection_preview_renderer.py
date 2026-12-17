@@ -1,4 +1,4 @@
-"""Render matching Collection thumbnails in an isolated local Chromium process."""
+"""Render matching Collection thumbnails in an isolated Chromium or Blender process."""
 
 import base64
 import hashlib
@@ -16,8 +16,12 @@ import time
 
 from PIL import Image
 
+from native_process import owned_process
+from studio_import import find_blender, validate_glb
+
 ROOT = Path(__file__).resolve().parent
 THREE = ROOT / 'node_modules' / 'three'
+BLENDER_WORKER = ROOT / 'collection_preview_blender.py'
 MODULES = {'collection-preview-render.js', 'collection-preview-capture.js', 'texture-projection-auto-align.js'}
 IMAGE_SIZE = (384, 310)
 TIMEOUT_SECONDS = 50
@@ -58,7 +62,20 @@ def _find_browser():
     return None
 
 
+def _use_blender():
+    return os.environ.get('TRELLIS_PREVIEW_RENDERER', '').strip().lower() == 'blender'
+
+
+def _find_blender():
+    path = find_blender()
+    if path and BLENDER_WORKER.is_file() and os.access(path, os.X_OK):
+        return path.resolve()
+    return None
+
+
 def collection_preview_renderer_available():
+    if _use_blender():
+        return _find_blender() is not None
     return bool(_find_browser() and (THREE / 'build' / 'three.module.js').is_file())
 
 
@@ -105,6 +122,68 @@ def _reference_thumbnail(source):
             return stream.getvalue()
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
+
+
+def _webp(path):
+    with Image.open(path, formats=('PNG',)) as image:
+        if image.size != IMAGE_SIZE or image.mode != 'RGBA' or not image.getchannel('A').getbbox():
+            raise ValueError('Blender returned an empty or invalid Collection preview.')
+        output = BytesIO()
+        image.save(output, 'WEBP', quality=91, method=4)
+        return output.getvalue()
+
+
+def _render_blender(source, cancel):
+    blender = _find_blender()
+    if not blender:
+        raise RuntimeError('Install Blender or configure TRELLIS_BLENDER to render Collection previews.')
+
+    def check_cancelled():
+        if cancel is not None and cancel.is_set():
+            raise RuntimeError('Collection preview cancelled.')
+
+    check_cancelled()
+    with tempfile.TemporaryDirectory(prefix='trellis-preview-') as name:
+        work = Path(name).resolve()
+        # Validate the exact private snapshot read by the offline importer.
+        glb = work / 'model.glb'
+        shutil.copyfile(source, glb)
+        try:
+            validate_glb(glb)
+        except (AttributeError, TypeError) as error:
+            # A malformed resource table must not stop the idle preview loop.
+            raise ValueError('Invalid GLB resource description.') from error
+        reference = _reference_thumbnail(source)
+        if reference:
+            (work / 'reference.png').write_bytes(reference)
+        command = [str(blender), '--background', '--factory-startup', '--disable-autoexec',
+                   '--offline-mode', '--threads', '4', '--python-exit-code', '1',
+                   '--python', str(BLENDER_WORKER), '--', str(work), *map(str, IMAGE_SIZE)]
+        env = dict(os.environ, BLENDER_USER_CONFIG=str(work / 'config'), TMPDIR=str(work),
+                   TEMP=str(work), TMP=str(work), PYTHONNOUSERSITE='1',
+                   OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='1')
+        check_cancelled()
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        # Ownership includes any descendants. A foreground job can preempt this
+        # render without touching the user's running Blender session.
+        with owned_process(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT) as owner:
+            child = owner.process
+            while child.poll() is None:
+                check_cancelled()
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('The Collection preview render timed out.')
+                try:
+                    child.wait(timeout=.1)
+                except subprocess.TimeoutExpired:
+                    pass
+            if child.returncode:
+                raise RuntimeError(f'The Collection preview Blender worker exited ({child.returncode}).')
+        check_cancelled()
+        images = tuple(_webp(work / f'{mode}.png') for mode in ('textured', 'clay'))
+        yaw_file = work / 'front-yaw.txt'
+        yaw = yaw_file.read_text() if yaw_file.is_file() else None
+        return images, int(yaw) if yaw in ('0', '90', '180', '-90') else None
 
 
 def _thumbnail_server(source, token, results, finished):
@@ -212,6 +291,8 @@ def render_collection_preview(glb: Path, *, cancel: threading.Event | None = Non
 
 
 def render_collection_card(glb: Path, *, cancel: threading.Event | None = None):
+    if _use_blender():
+        return _render_blender(glb, cancel)
     browser = _find_browser()
     if not browser:
         raise RuntimeError('A local Chromium browser (Edge or Chrome) is required for Collection previews.')
