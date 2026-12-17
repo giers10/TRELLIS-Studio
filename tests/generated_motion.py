@@ -140,6 +140,23 @@ with TemporaryDirectory(prefix='trellis-generated-motion-') as directory:
         reject(lambda scale=scale:gm.gltf_rig({'nodes':[{'scale':scale}]}),expected)
     gm.gltf_rig({'nodes':[{'scale':[1.0000282526,.9999997616,1.0000082254]}]})
     reject(lambda:gm.gltf_rig({'nodes':[{'scale':[1.001,1,1]}]}),'Nonuniform')
+    # Blender can export near-unit scales on joints. A rotated child
+    # accumulates enough numerical shear to trip the world-space check.
+    rotation=gm.Rotation.from_euler('z',45,degrees=True)
+    paired=[{'children':[1], 'scale':[1.000017,1.,1.]},
+            {'translation':[0.,1.,0.], 'rotation':rotation.as_quat().tolist()}]
+    joint_data={'nodes':paired,'skins':[{'joints':[0,1]}]}
+    _,local,world,orientations,_=gm.gltf_rig(joint_data)
+    np.testing.assert_array_equal(local[0],gm.local_matrix(paired[0]))
+    np.testing.assert_array_equal(world[1],gm.local_matrix(paired[0])@gm.local_matrix(paired[1]))
+    np.testing.assert_allclose(orientations[1],rotation.as_matrix(),atol=1e-12)
+    # Keep rejection for non-joints, larger differences and explicit matrices.
+    reject(lambda:gm.gltf_rig({'nodes':paired}),'sheared')
+    paired[0]['scale']=[1.00004,1.,1.]
+    reject(lambda:gm.gltf_rig(joint_data),'sheared')
+    almost=np.eye(4);almost[0,1]=1.01e-5
+    paired[0]={'children':[1],'matrix':almost.T.ravel().tolist()}
+    reject(lambda:gm.gltf_rig(joint_data),'sheared')
     shear=np.eye(4);shear[0,1]=shear[1,0]=.2;shear[2,2]=np.sqrt(1.04)
     reject(lambda:gm.gltf_rig({'nodes':[{'matrix':shear.T.reshape(-1).tolist()}]}),'sheared')
     reflection=np.diag([-1.,1.,1.,1.])
