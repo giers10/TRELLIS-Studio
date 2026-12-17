@@ -266,6 +266,9 @@ class SavedPlanTests(TestCase):
                 stack.enter_context(patch.dict(os.environ, environment))
                 stack.enter_context(patch.dict(sys.modules, {'studio_import': SimpleNamespace(find_blender=lambda: '/blender')}))
                 stack.enter_context(patch.object(sys, 'argv', argv))
+                # The mocked GPU installation runs on an x64 target, including on Apple silicon hosts.
+                stack.enter_context(patch.object(sys, 'platform', 'win32' if setup.WINDOWS else 'linux'))
+                stack.enter_context(patch.object(setup.platform, 'machine', return_value='x86_64'))
                 stack.enter_context(patch.object(setup, 'ROOT', root))
                 stack.enter_context(patch.object(setup.shutil, 'disk_usage', return_value=SimpleNamespace(free=10**15)))
                 for name, mock in mocks.items():

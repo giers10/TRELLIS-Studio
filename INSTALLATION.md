@@ -4,9 +4,47 @@ Using or building the unsigned Windows Setup? See the
 [Windows installer guide](docs/WINDOWS_SETUP.md). The instructions below apply
 to the source installation.
 
-This guide targets **Windows x64**. TRELLIS generation runs in native Windows Python;
+The full generation setup below targets **Windows x64**. TRELLIS generation runs in native Windows Python;
 UniRig runs in a separate **WSL2 Ubuntu 22.04** environment. Blender is used in private
 background processes for conversion and preparation. The web interface is local.
+
+## Apple silicon Workshop preview
+
+For local mesh preparation on macOS, install native arm64 Python 3.11,
+[uv](https://docs.astral.sh/uv/), Node.js and npm. From a source checkout run
+
+```sh
+python3 installer/setup.py --workshop-only --uv "$(command -v uv)"
+python3 installer/setup.py --workshop-only --verify-only
+.venv/bin/python app.py
+```
+
+Open [the local Workshop](http://127.0.0.1:7860). Import a GLB from **My models**.
+The Workshop installer creates two Python environments, installs web assets
+and checks CPU mesh reduction. This preview does not install GPU generation,
+AI models or rigging. For the optional motion files, run
+`python3 installer/setup.py --animations-only`.
+
+Blender 5.2 LTS enables conversion and Blender-dependent steps. Workshop checks
+the usual Applications locations for Blender and Chromium-based browsers
+used for Collection thumbnails. For custom paths, set `TRELLIS_BLENDER`
+or `TRELLIS_PREVIEW_BROWSER` to an executable before launch.
+
+Optionally set `TRELLIS_WORKSHOP_IMPORT_DIR` to the absolute path of a dedicated
+output folder before starting the process. The import dialog will offer to copy
+the most recently modified GLB in that folder. This is off by default. It runs
+only in macOS Desktop and does not monitor the folder in the background.
+
+### Optional Dock launcher
+
+With the Xcode command line tools on macOS 13 or later, run
+`installer/macos/build.sh` after installing Workshop. Open the locally built
+`installer/macos/TRELLIS Workshop.app` or copy it to Applications.
+It runs this checkout on loopback port 17865 and opens the default browser.
+Keep the checkout in place and rebuild the launcher if you move it.
+The app contains your checkout path and is ad-hoc signed for local use.
+Quit from the Dock after jobs finish. The launcher leaves independently
+started servers running. **Show Log in Finder** opens the startup log.
 
 ## Prerequisites
 

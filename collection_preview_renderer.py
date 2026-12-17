@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import sys
 import signal
 import subprocess
 import tempfile
@@ -42,6 +43,12 @@ def _find_browser():
     if configured:
         path = Path(configured)
         return path.resolve() if path.is_file() else None
+    if sys.platform == 'darwin':
+        for directory in (Path('/Applications'), Path.home() / 'Applications'):
+            for bundle in ('Google Chrome', 'Chromium', 'Microsoft Edge'):
+                browser = directory / (bundle + '.app') / 'Contents/MacOS' / bundle
+                if browser.is_file() and os.access(browser, os.X_OK):
+                    return browser
     for name in ('msedge', 'chrome', 'chromium', 'chromium-browser', 'google-chrome'):
         path = shutil.which(name)
         if path:
