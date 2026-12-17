@@ -55,8 +55,9 @@ class WorkshopChecks(TestCase):
             root=Path(folder)
             self.assertIsNone(studio_import.latest_workshop_glb('.'))
             self.assertIsNone(studio_import.latest_workshop_glb(folder))
-            target=root/'test.glb'
+            target=root/'test.GlB'
             target.write_bytes(b'a'*48)
+            (root/'unrelated.obj').write_bytes(b'e'*60)
             (root/'.hidden.glb').write_bytes(b'b'*60)
             (root/'pending.glb').write_bytes(b'c')
             (root/'older').mkdir()
