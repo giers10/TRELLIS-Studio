@@ -343,6 +343,12 @@
 # Runtime payloads and public illustrations are selected explicitly too.
 /installer/*
 !/installer/setup.py
+!/installer/macos/
+/installer/macos/*
+!/installer/macos/Workshop.swift
+!/installer/macos/Info.plist
+!/installer/macos/build.sh
+!/tests/macos_workshop.py
 !/installer/install_topos.py
 !/installer/requirements-topos.txt
 !/installer/install_hi3d.py

@@ -62,6 +62,8 @@ if os.name=='nt':
     except (RuntimeError,ValueError,TypeError) as error:print(f'GPU pin not applied: {error}',flush=True)
 forward_gpu_to_wsl()
 def gpu_description():
+    if sys.platform == 'darwin':
+        return 'macOS · Workshop'
     try:
         visible=os.environ.get('CUDA_VISIBLE_DEVICES','').split(',')[0].strip()
         # nvidia-smi ignores CUDA_VISIBLE_DEVICES, so name the card: UUID pins on Linux and Windows, PCI-order index pins on Linux only.
@@ -382,6 +384,8 @@ def status():
     ready = (ROOT / 'models' / 'trellis2' / 'pipeline.json').exists() and (ROOT / 'engine' / 'MODELS' / 'dinov3' / 'model.safetensors').exists()
     preview_error=guided_install_failure('trellis', runtime_ready=ready,
                                          runtime_reason='Install the TRELLIS.2 model weights.' if not ready else '')
+    if sys.platform == 'darwin' and not WORKSPACE_CONFIG:
+        preview_error = 'Workshop on macOS supports local model imports. Import a GLB in My models to get started.'
     ready=ready and not preview_error
     resolutions,textures=generation_capabilities()
     pixal3d=pixal3d_capabilities()
@@ -393,6 +397,7 @@ def status():
     return dict(ready=ready, gpu=GPU_DESCRIPTION, ram_free_gib=round(psutil.virtual_memory().available/1024**3,1),
                 active=ACTIVE if PROCESS is not None and PROCESS.poll() is None else TERRAIN_ACTIVE,
                 export_active=EXPORT_PROCESS is not None and EXPORT_PROCESS.poll() is None,
+                workshop_import=bool(sys.platform == 'darwin' and not WORKSPACE_CONFIG and os.environ.get('TRELLIS_WORKSHOP_IMPORT_DIR')),
                 resolution=DEFAULT_GENERATION['resolution'], default_profile=DEFAULT_PROFILE, local=True, studio_version=VERSION,source_revision=SOURCE_REVISION,ui_revision=UI_REVISION,multi_view=pixal3d['ready'],pixal3d=pixal3d,
                 generation_methods=generation_methods, create_master_finishing=create_master_finishing_capabilities(),
                 detail_texturing=detail_texturing_capability(),
@@ -530,6 +535,34 @@ async def import_model(model: UploadFile=File(...), name: str=Form('')):
         write_json(folder/'status.json',dict(state='queued',stage='Importing model',progress=2))
         launch_worker(folder,'import_worker.py')
         return {'id':identifier}
+
+# Optional Desktop shortcut. Only the operator can choose the folder.
+if sys.platform == 'darwin' and not WORKSPACE_CONFIG and os.environ.get('TRELLIS_WORKSHOP_IMPORT_DIR'):
+    from studio_import import latest_workshop_glb
+    import_folder = os.environ['TRELLIS_WORKSHOP_IMPORT_DIR']
+
+    @app.get('/api/import/latest', include_in_schema=False)
+    async def latest_glb():
+        item = await asyncio.to_thread(latest_workshop_glb, import_folder)
+        return {'name':item[0].name, 'revision':item[1]} if item else {}
+
+    @app.post('/api/import/latest/{revision}', status_code=201, include_in_schema=False)
+    async def import_latest_glb(revision: str):
+        item = await asyncio.to_thread(latest_workshop_glb, import_folder)
+        if not item or revision != item[1]:
+            raise HTTPException(409, 'The latest model changed. Reopen Import and choose the model again.')
+        source, _, info = item
+        try:
+            stream = os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb')
+        except OSError as error:
+            raise HTTPException(409, 'The latest GLB is unavailable.') from error
+        with stream:
+            current = os.fstat(stream.fileno())
+            if (not os.path.samestat(info,current) or current.st_size != info.st_size
+                    or current.st_mtime_ns != info.st_mtime_ns):
+                raise HTTPException(409, 'This file changed. Reopen Import and choose it again.')
+            return await import_model(model=UploadFile(filename=source.name, file=stream), name=source.stem[:80])
+
 
 @app.post('/api/jobs/{identifier}/version',status_code=201)
 async def import_version(identifier: str):
