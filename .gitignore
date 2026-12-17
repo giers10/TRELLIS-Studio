@@ -825,3 +825,12 @@
 !/tests/image_views_api.py
 !/tests/image_views_native_bootstrap.py
 !/tests/image_views_ui.mjs
+
+!/requad_runtime.py
+!/requad_worker.py
+!/requad_blender.py
+!/requad_restore.py
+!/requad_shell.py
+!/docs/REQUAD.md
+!/tests/requad.py
+!/tests/requad_blender.py

@@ -161,6 +161,9 @@ detected automatically; for a portable installation, set `TRELLIS_BLENDER` to
 the full `blender.exe` path before starting Studio or Server. Workshop remains
 usable without Blender and explains which preparation operations need it.
 
+Desktop users can optionally configure [ReQuad for editable quad topology](docs/REQUAD.md).
+This separate Blender extension is only needed for **Prepare → ReQuad**.
+
 For an existing source installation, close Studio/Server and refresh only the
 Workshop dependencies without downloading AI models:
 

@@ -81,6 +81,9 @@ def animation_metadata(model, authored):
 
 try:
     status('running', 'Preparing animations', 10)
+    from requad_runtime import trusted_native
+    if trusted_native(JOB/'requad-source.blend'):
+        shutil.copy2(JOB/'requad-source.blend',stage/'requad-source.blend')
     source = JOB / ('source.glb' if linked else 'model.glb')
     source_data = validate_glb(source)
     settings = dict(previous_settings)

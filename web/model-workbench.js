@@ -122,3 +122,49 @@ export function createReduceMesh({api,startJob}){
   }catch(error){if(token===revision)ui.notice.textContent=error.message;}
  }};
 }
+
+export function createReQuad({api,startJob}){
+ const ui=dialog('reQuadDialog','ReQuad','TOPOLOGY',
+  'Rebuild the surface of an unrigged model. Your original stays in the library.');
+ const source=el('p','hint','');
+ const target=input('number','',{min:100,max:100000,step:1,required:''});
+ const clean=el('label','hint');
+ const cleanShells=input('checkbox','');
+ cleanShells.checked=true;
+ clean.append(cleanShells,document.createTextNode(' Remove duplicate inner shells when detected'));
+ clean.title='Only affects two nearly identical closed surfaces. Disable to preserve an intentional hollow lining.';
+ const submit=button('Create quad copy','layers','primary');
+ ui.body.append(source,field('Target quads',target,
+   'The final count depends on shape and detail. Inspect UV seams, thin parts and joints before rigging.'),
+   clean,el('p','hint','Blender keeps the editable quads. GLB previews use triangles. Select the new copy and choose Animate to rig it.'));
+ ui.foot.append(submit);
+ let revision=0,job=null,pending=false;
+ ui.element.addEventListener('close',()=>{if(!ui.element.open)++revision;});
+ submit.onclick=async()=>{
+  if(pending||submit.disabled||!target.reportValidity())return;
+  const token=revision;
+  pending=true;submit.disabled=target.disabled=true;ui.notice.textContent='Starting ReQuad…';
+  try{
+   const created=await api('/api/jobs/'+job.id+'/requad',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({target_quads:target.valueAsNumber,clean_shells:cleanShells.checked})});
+   if(token===revision)ui.close();
+   await startJob(created.id);
+  }catch(e){if(token===revision){ui.notice.textContent=e.message;target.disabled=submit.disabled=false;}}
+  finally{pending=false;}
+ };
+ return {async open(selected){
+  if(pending||!canOrientModel(selected))return;
+  const token=++revision;job=selected;
+  ui.show();source.textContent='';target.value='';target.disabled=submit.disabled=true;
+  ui.notice.textContent='Checking the source mesh…';
+  try{
+   const info=await api('/api/jobs/'+selected.id+'/requad');
+   if(token!==revision)return;
+   ui.notice.textContent=info.supported?'':info.reason;
+   if(!info.supported)return;
+   source.textContent=Number(info.source_triangles).toLocaleString('en-US')+' source triangles';
+   target.min=info.min_target;target.max=info.max_target;target.value=info.default_target;
+   target.disabled=submit.disabled=false;
+  }catch(e){if(token===revision)ui.notice.textContent=e.message;}
+ }};
+}
