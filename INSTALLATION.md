@@ -281,6 +281,10 @@ Keep the subject's pose, framing and scale consistent. The earlier Pixal3D Comfy
 
 Choose the profile before adding images in Create. Multi-view profiles offer **Generate views** from the front reference, followed by a review where you select candidates to apply. Profiles requiring clay offer **Generate clay** and a colour/clay comparison. Both tools reuse native UltraTex's FLUX checkpoints. Windows Setup prepares their native image-editing runtime for selected Direct3D profiles. A Direct3D-only install already shares the FLUX backbone and VAE, but Setup must add the pinned Qwen3 Q4 text encoder if absent (4.68 GiB); Direct3D materials use Q6. Existing native UltraTex installations reuse all three files. On an existing installation, use Components or repair for the selected profile if unavailable. The image buttons do not install dependencies or download weights. Check inferred details before starting 3D. [Clay workflow](docs/IMAGE_CLAY.md) · [Generated views](docs/IMAGE_VIEWS.md) · [All twelve profiles and engine requirements](docs/NATIVE_PROFILES.md)
 
+## Apple silicon rigging
+
+For an existing Workshop installation on macOS, see [Optional UniRig CPU rigging](docs/UNIRIG_MAC.md) for a separate offline runtime and local Blender export.
+
 ## Linux (native, NVIDIA)
 
 This section covers a source installation on **Ubuntu 24.04 x86_64** with an NVIDIA GPU, without WSL. UniRig rigging runs natively on Linux.

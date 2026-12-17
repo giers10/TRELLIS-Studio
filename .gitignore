@@ -314,6 +314,13 @@
 !/UniRig/apply-landmarks.py
 !/UniRig/verify-landmarks.py
 !/UniRig/restore-skin-frame.py
+!/mac_unirig.py
+!/UniRig/run-model-mac.py
+!/UniRig/mac_blender.py
+!/UniRig/mac_skin_proxy.py
+!/tests/unirig_mac.py
+!/tests/unirig_mac_inference.py
+!/docs/UNIRIG_MAC.md
 !/UniRig/transfer-skin.py
 /animations/*
 !/animations/library.json
@@ -380,6 +387,9 @@
 !/installer/manifest.json
 !/installer/pipeline.json
 !/installer/requirements-unirig.txt
+!/installer/install_unirig_mac.py
+!/installer/requirements-unirig-mac.txt
+!/installer/unirig-mac.patch
 !/installer/install_unirig.sh
 /runtime/*
 !/runtime/engine-overrides/
@@ -401,6 +411,7 @@
 !/licenses/TRELLIS-MIT.txt
 !/licenses/U2Net-LICENSE.txt
 !/licenses/UniRig-MIT.txt
+!/licenses/ComfyUI-UniRig-GPL-3.0.txt
 !/docs/screenshots/workspace.jpg
 !/docs/screenshots/animation.jpg
 !/docs/screenshots/export.jpg
