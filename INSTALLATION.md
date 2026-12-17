@@ -358,6 +358,20 @@ need the API to be running. STDIO MCP connections are owned by their client proc
 A bridge left running from a different version needs a manual restart; the launcher
 does not forcibly kill an unrelated port owner. See [MCP setup](docs/MCP.md).
 
+## Collection previews
+
+Studio renders missing textured and clay thumbnails while the host is idle.
+The default renderer uses Edge, Chrome or Chromium. On a host without a
+compatible browser, set `TRELLIS_PREVIEW_RENDERER=blender` in the environment
+of the Studio backend and restart it. Use Blender 5.2 LTS. Set
+`TRELLIS_BLENDER` to the executable if Studio cannot find it.
+
+Blender runs in a separate offline process using Cycles on the CPU. Materials
+and lighting can look different from the interactive viewer. Existing cached
+pairs remain available when switching renderers. If Blender is unavailable,
+uncached cards keep their reference image. Unset `TRELLIS_PREVIEW_RENDERER`
+and restart Studio to return to the default renderer.
+
 ## Troubleshooting
 
 | Symptom | Action |

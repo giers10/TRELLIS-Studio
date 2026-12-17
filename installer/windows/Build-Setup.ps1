@@ -135,7 +135,7 @@ $taskRequired+=@('rig_profiles_blender.py','creature_rig.py','creature_motion.py
     'UniRig/apply-creature.py','web/creature-rig-editor.js','web/creature-rig-viewer.js',
     'creature_motion_edit.py','web/creature-motions.js')
 $taskRequired+=@('creature_rig_detection.py','quadruped_walk.py','jellyfish_motion.py','snake_motion.py','fish_motion.py','hexapod_motion.py')
-$taskRequired+=@('collection_preview.py','collection_preview_renderer.py','web/collection-previews.js',
+$taskRequired+=@('collection_preview.py','collection_preview_renderer.py','collection_preview_blender.py','web/collection-previews.js',
     'web/collection-preview-capture.js','web/collection-preview-render.js')
 $taskRequired+=@('orientation_copy.py')
 $taskRequired+=@('sculpt_api.py','sculpt_geometry.py','web/sculpt-workshop.js','web/sculpt-geometry.js',

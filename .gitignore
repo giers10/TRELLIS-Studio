@@ -47,6 +47,7 @@
 !/figure_master_repair.py
 !/collection_preview.py
 !/collection_preview_renderer.py
+!/collection_preview_blender.py
 !/glb_data.py
 !/humanoid_mapping.py
 !/import_blender.py
