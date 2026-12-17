@@ -67,6 +67,8 @@ def validate_rig_options(value):
         raise ValueError('Choose the Auto or Advanced rig profile.')
     if 'articulated_fingers' in value and (profile != 'advanced' or type(value['articulated_fingers']) is not bool):
         raise ValueError('Articulated fingers is a true or false option for Advanced rigs.')
+    if 'bend_helpers' in value and (profile != 'advanced' or type(value['bend_helpers']) is not bool):
+        raise ValueError('Bend helpers are a true or false option for Advanced rigs.')
     rotation = value.get('rotation', [0, 0, 0])
     height = value.get('height_m', 1.7)
     offset = value.get('offset_m', 0)
@@ -80,4 +82,6 @@ def validate_rig_options(value):
         result['landmarks'] = validate_landmarks(value['landmarks'])
     if profile == 'advanced':
         result.update(profile=profile, articulated_fingers=value.get('articulated_fingers', False))
+        if value.get('bend_helpers'):
+            result['bend_helpers'] = True
     return result

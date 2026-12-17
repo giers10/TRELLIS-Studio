@@ -57,7 +57,8 @@ with TemporaryDirectory(prefix='trellis-rig-api-') as temporary:
                 assert json.loads((copy/'settings.json').read_text())['rig_options']=={'automatic':True}
                 assert (copy/'source.glb').read_bytes()==(app.OUTPUT/('a'*32)/'model.glb').read_bytes()
                 for bad in [{'automatic':1}, {'automatic':True, 'height_m':1.7},
-                            {'automatic':True, 'mode':'creature'}, {'automatic':True, **options}]:
+                            {'automatic':True, 'mode':'creature'}, {'automatic':True, 'bend_helpers':True},
+                            {'automatic':True, **options}]:
                     r=client.post(base+route,json=bad,timeout=5);assert r.status_code in (400,422),r.text
                 r=client.post(base+route,json=options,timeout=5);assert r.status_code==code,r.text
                 saved=json.loads((app.OUTPUT/r.json()['id']/'settings.json').read_text())
@@ -70,6 +71,12 @@ with TemporaryDirectory(prefix='trellis-rig-api-') as temporary:
                 r=client.post(base+route,json={},timeout=5);assert r.status_code in (201,202),r.text
                 saved=json.loads((app.OUTPUT/r.json()['id']/'settings.json').read_text())
                 assert 'landmarks' not in saved['rig_options']
+
+            advanced = {**options, 'profile':'advanced', 'bend_helpers':True, 'articulated_fingers':False}
+            for route in ('/api/jobs/', '/api/v1/models/'):
+                r = client.post(base+route+'a'*32+'/rig', json=advanced, timeout=5)
+                assert r.status_code in (201, 202), r.text
+                assert json.loads((app.OUTPUT/r.json()['id']/'settings.json').read_text())['rig_options'] == advanced
 
             r = client.post(base+'/api/v1/models/'+'a'*32+'/rig', json=options, timeout=5)
             assert r.status_code == 202, r.text
@@ -104,7 +111,7 @@ with TemporaryDirectory(prefix='trellis-rig-api-') as temporary:
                     time.sleep(.05)
                 assert server.started,'Isolated API server did not start'
                 assert {'automatic_rig','rig_landmarks'} <= set(app.status()['features'])
-                assert app.status()['default_profile'] == app.DEFAULT_PROFILE
+                assert app.status()['default_profile'] is None
                 main('http://127.0.0.1:'+str(port))
             finally:server.should_exit=True;thread.join(timeout=8)
     finally:

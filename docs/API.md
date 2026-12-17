@@ -169,14 +169,18 @@ omitting `landmarks` preserves the previous rig workflow. Check the
 **Advanced** creates a linked rig from an unskinned humanoid. Send
 `profile: "advanced"` with the usual placement settings. It adds two forearm
 twist joints. Set `articulated_fingers: true` only on meshes with separate digits.
-The result reports the profile, joint count and twist mapping.
+Set `bend_helpers: true` to add two elbow and two knee helpers. They share the
+skin weights near each joint and follow half its rotation in library and generated
+motions. This option defaults to off. The result reports the profile, joint count,
+twist mapping and, when enabled, the four helper names in `rig_profile.bends`.
 
 **Edit rig** is available on Desktop and Server for completed, compatible
 humanoid GLBs. `GET /models/{id}/rig-refinement` reports `available`, the source
 `revision` and editable joints with their positions and movement limits. A
 position is `[x, y, z]` in glTF model-space metres, with Y up. `preview` gives
 semantic joint IDs for the elbow deformation check. `derived_joints` identifies
-forearm twist joints that follow the adjusted elbow and wrist.
+forearm twist joints that follow the adjusted elbow and wrist, plus any bend
+helpers that move with their elbow or knee.
 
 Send `revision` and `joints` to `POST /models/{id}/rig-refinement`. Each edited
 joint contains its `id` and new absolute `position`. Poll `status_url` for the

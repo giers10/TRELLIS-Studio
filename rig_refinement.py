@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from generated_motion import SOMA_TO_SEMANTIC, advanced_twist_nodes, append_access, gltf_rig
+from generated_motion import SOMA_TO_SEMANTIC, advanced_bend_nodes, advanced_twist_nodes, append_access, gltf_rig
 from glb_data import accessor, posed_bounds
 from humanoid_mapping import infer_positions
 from studio_import import validate_glb
@@ -171,6 +171,11 @@ class _Rig:
         self.helpers = advanced_twist_nodes(data, self.mapping, saved_mapping, self.parents, self.world)
         self.roles = {joint: _semantic(SOMA_TO_SEMANTIC[source]) for source, joint in self.mapping.items()}
         self.roles.update({helper: side + '_forearm_twist' for side, (helper, _, _) in self.helpers.items()})
+        bends = advanced_bend_nodes(data, self.mapping, saved_mapping, self.parents, self.world)
+        for role, (helper, pivot, _) in bends.items():
+            # Same endpoint twice keeps this helper exactly on the edited joint.
+            self.helpers[role] = (helper, pivot, pivot)
+            self.roles[helper] = role
         known_roles = set(self.roles.values())
         for role, name in (saved_mapping or {}).items():
             if isinstance(role, str) and isinstance(name, str) and name in self.ids:
@@ -346,6 +351,7 @@ def _verify_world(data, rig, offsets, target_mapping):
     if rig.humanoid_mapping(world, target_mapping) != rig.mapping:
         raise ValueError('The edit changes how the humanoid joints are recognized. Use a smaller adjustment.')
     advanced_twist_nodes(data, rig.mapping, target_mapping, rig.parents, world)
+    advanced_bend_nodes(data, rig.mapping, target_mapping, rig.parents, world)
     return world
 
 

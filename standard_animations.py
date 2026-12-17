@@ -7,6 +7,7 @@ from pathlib import Path
 import bpy, json, math, sys
 from mathutils import Vector, Quaternion
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+from humanoid_mapping import infer_with_warning
 from retarget_motions import author as author_natural_motions
 from studio_import import blender_animation_source, rewrite_animation_names
 
@@ -89,69 +90,7 @@ if creature:
     sys.exit(0)
 
 world={b.name:(arm.matrix_world@b.head_local,arm.matrix_world@b.tail_local) for b in bones}
-roots=[b for b in bones if not b.parent]
-mapping={};warning=''
-try:
-    if len(roots)!=1: raise ValueError('The skeleton has multiple roots.')
-    root=roots[0];cx=world[root.name][0].x
-    def limb(sign,kind):
-        candidates=[]
-        for b in bones:
-            h,t=world[b.name];v=t-h
-            if sign*(h.x-cx)<height*.025 or v.length<height*.065: continue
-            children=[c for c in b.children if (world[c.name][1]-world[c.name][0]).length>height*.065]
-            if not children: continue
-            c=max(children,key=lambda c:(world[c.name][1]-world[c.name][0]).length)
-            ch,ct=world[c.name]
-            if kind=='leg':
-                if not (low.z+height*.32<h.z<low.z+height*.68 and v.z<-height*.14 and ct.z<ch.z-height*.13):continue
-                score=abs((h.z-low.z)/height-.54)+abs(h.x-cx)/height*.2
-            else:
-                if not (low.z+height*.57<h.z<low.z+height*.9 and abs(h.x-cx)>height*.07 and sign*v.x>height*.065 and abs(v.z)<height*.23 and sign*(ct.x-ch.x)>height*.04):continue
-                score=abs(h.x-cx)/height+abs(v.z)/height
-            candidates.append((score,b,c))
-        if not candidates: raise ValueError('Humanoid limbs could not be identified with enough confidence.')
-        _,upper,lower=min(candidates,key=lambda x:x[0]);return upper,lower
-    for label,sign in [('left',1),('right',-1)]:
-        for kind in ('arm','leg'):
-            upper,lower=limb(sign,kind)
-            mapping[label+'_'+kind]=upper.name;mapping[label+'_'+('forearm' if kind=='arm' else 'shin')]=lower.name
-        shin=arm.data.bones[mapping[label+'_shin']]
-        if shin.children:mapping[label+'_foot']=max(shin.children,key=lambda b:b.length).name
-    if len(set(mapping.values()))!=len(mapping): raise ValueError('The limb mapping is ambiguous.')
-    left_parent=arm.data.bones[mapping['left_leg']].parent
-    right_parents=[arm.data.bones[mapping['right_leg']],*arm.data.bones[mapping['right_leg']].parent_recursive]
-    while left_parent and left_parent not in right_parents:left_parent=left_parent.parent
-    if left_parent:root=left_parent
-    mapping['root']=root.name
-    for side in ('left','right'):
-        upper=arm.data.bones[mapping[side+'_arm']]
-        if upper.parent and upper.parent.name!=root.name:mapping[side+'_clavicle']=upper.parent.name
-        forearm=arm.data.bones[mapping[side+'_forearm']]
-        if forearm.children:mapping[side+'_hand']=max(forearm.children,key=lambda b:b.length).name
-        foot=arm.data.bones.get(mapping.get(side+'_foot',''))
-        if foot and foot.children:mapping[side+'_toe']=max(foot.children,key=lambda b:b.length).name
-
-    central=[b for b in bones if abs(world[b.name][0].x-cx)<height*.12 and world[b.name][0].z>world[root.name][0].z+height*.04]
-    if central:
-        mapping['spine']=min(central,key=lambda b:abs(world[b.name][0].z-(world[root.name][0].z+height*.14))).name
-        mapping['head']=max(central,key=lambda b:world[b.name][0].z).name
-        head=arm.data.bones[mapping['head']]
-        chain=[b for b in reversed(head.parent_recursive) if b!=root and abs(world[b.name][0].x-cx)<height*.12]
-        if len(chain)>=4:
-            mapping['spine_1']=chain[0].name;mapping['spine_2']=chain[1].name;mapping['spine']=chain[2].name;mapping['neck']=chain[-1].name
-
-
-except ValueError as error:
-    warning=str(error);mapping={}
-
 profile = settings.get('existing_rig_profile')
-if not mapping and profile is None and options.get('profile', 'auto') == 'auto':
-    from stylized_humanoid import infer_blender
-    mapping = infer_blender(arm, low, high)
-    if mapping:
-        warning = ''
-
 if profile is not None:
     from rig_profiles_blender import validate_profile_mapping
     if not isinstance(profile, dict) or profile.get('profile') != 'advanced':
@@ -161,17 +100,33 @@ if profile is not None:
     if (profile.get('joint_count') != len(mapping) or profile.get('twists') != twists
             or type(profile.get('articulated_fingers')) is not bool
             or profile['articulated_fingers'] != ('left_finger_0_0' in mapping)
+            or profile.get('bends', {}) != {k: v for k, v in mapping.items() if k.endswith('_bend')}
             or profile.get('max_influences') != 4):
         raise ValueError('The stored rig profile does not match the model skeleton.')
     warning = ''
 elif options.get('profile', 'auto') != 'auto':
-    from rig_profiles_blender import apply_profile
+    from rig_profiles_blender import apply_profile, verified_landmark_body
     try:
-        mapping, profile = apply_profile(arm, meshes, mapping, options['profile'], options.get('articulated_fingers', False))
+        mapping = None
+        report_path = work / 'landmarks-report.json'
+        if options.get('landmarks') and report_path.is_file():
+            report = json.loads(report_path.read_text(encoding='utf-8'))
+            mapping = verified_landmark_body(arm, options, report)
+        if mapping is None:
+            mapping, _ = infer_with_warning(arm, low, high)
+        mapping, profile = apply_profile(arm, meshes, mapping, options['profile'],
+                                         options.get('articulated_fingers', False), bend_helpers=options.get('bend_helpers', False))
     except ValueError as error:
         (work/'rig-profile-error.json').write_text(json.dumps({'message': str(error)}), encoding='utf-8')
         raise
     warning = ''
+else:
+    mapping, warning = infer_with_warning(arm, low, high)
+    if not mapping:
+        from stylized_humanoid import infer_blender
+        mapping = infer_blender(arm, low, high)
+        if mapping:
+            warning = ''
 
 rest={p.name:(p.location.copy(),p.rotation_quaternion.copy(),p.scale.copy()) for p in arm.pose.bones}
 for p in arm.pose.bones:p.rotation_mode='QUATERNION'

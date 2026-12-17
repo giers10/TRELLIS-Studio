@@ -65,6 +65,12 @@ def main():
         try:Rig(landmarks=bad)
         except ValueError:pass
         else:raise AssertionError('REST/MCP contract accepted invalid landmarks')
+    assert 'bend_helpers' not in validate_rig_options({'profile': 'advanced'})
+    assert Rig(profile='advanced', bend_helpers=True).bend_helpers
+    for invalid in ({'bend_helpers': True}, {'profile':'advanced', 'bend_helpers':1}):
+        try: Rig(**invalid)
+        except ValueError: pass
+        else: raise AssertionError('Invalid Advanced bend option accepted')
     assert 'landmarks' not in validate_rig_options({})
     assert 'landmarks' not in Rig().model_dump(exclude_none=True)
     assert Rig(**options).model_dump()['landmarks']==options['landmarks']

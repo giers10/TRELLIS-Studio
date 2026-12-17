@@ -93,6 +93,7 @@ class AutomaticRig(unittest.TestCase):
         mapping = fit(points, parents)
         self.assertEqual(len(mapping), 22)
         self.assertEqual(mapping['right_hand'], 'rhand')
+        self.assertFalse(infer_positions(points, parents, (-.4, 0., -.2), (.4, 1., .2), narrow_only=True))
         self.assertFalse(fit(points, dict(parents, rknee='chest')))
         self.assertFalse(fit(dict(points, ltoe=[.1,.025,-.09]), parents))
         self.assertFalse(fit(dict(points, relbow=[-.13,.40,0.]), parents))

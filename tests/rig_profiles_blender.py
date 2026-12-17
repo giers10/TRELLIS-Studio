@@ -14,7 +14,7 @@ from retarget_motions import blend_crouch_pose, drive_forearm_twists
 
 
 def fixture(*, joined=False, split_seam=False, noisy_fingers=False, short_tip=False,
-            extra_weight=False, bridge=False):
+            extra_weight=False, bridge=False, weak_base=None, wrong_donor=False, overhang=0.):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.object.armature_add()
     arm = bpy.context.object
@@ -54,7 +54,8 @@ def fixture(*, joined=False, split_seam=False, noisy_fingers=False, short_tip=Fa
             previous = side + '_hand'
             for segment in range(3):
                 role = f'{side}_finger_{finger}_{segment}'
-                x = sign * (.75 + segment * step)
+                offset = overhang if side == 'left' and finger == 1 else 0.
+                x = sign * (.75 + offset + segment * step)
                 add(role, previous, (x, y, 1.32), (x + sign * step, y, 1.32))
                 previous = role
     if bridge:
@@ -96,6 +97,10 @@ def fixture(*, joined=False, split_seam=False, noisy_fingers=False, short_tip=Fa
                 role = f'{side}_finger_{finger}_{segment}'
                 section = ring(sign * (.759 + segment * .026), (finger - 2) * .022, 1.32, .008,
                                {role: 1.})
+                if weak_base is not None and side == 'right' and finger == 0 and segment == 0:
+                    donor = f'{side}_finger_{int(wrong_donor)}_1'
+                    for index in section:
+                        weights[index] = {role: weak_base, donor: 1. - weak_base}
                 if noisy_fingers and finger == 1 and segment == 2:
                     for index in section[:4]:
                         weights[index] = {role: .4, f'{side}_finger_2_{segment}': .6}
@@ -276,6 +281,50 @@ def check_finger_transition():
     assert revised['middle']['rotation'] == legacy['middle']['rotation']
 
 
+def check_finger_fit():
+    arm, mesh, mapping, _ = fixture(overhang=.0205)
+    before = {b.name: b.head_local.copy() for b in arm.data.bones}
+    signature = geometry_signature(mesh)
+    roles, report = apply_profile(arm, [mesh], mapping, 'advanced', True)
+    fitted = [roles[f'left_finger_1_{i}'] for i in range(3)]
+    assert report['fitted_fingers'] == fitted[:1]
+    delta = arm.data.bones[fitted[0]].head_local - before[fitted[0]]
+    assert -.01951 < delta.x < -.01 and abs(delta.y) + abs(delta.z) < 1e-6
+    for bone in arm.data.bones:
+        if bone.name in before:
+            shift = delta if bone.name in fitted else Vector()
+            assert (bone.head_local - before[bone.name] - shift).length < 1e-6
+    assert geometry_signature(mesh) == signature
+    check_roundtrip(arm, roles, 'advanced')
+    expect_rejection(overhang=.0205, joined=True, split_seam=True, message='appears joined')
+    expect_rejection(overhang=.0205, noisy_fingers=True, message='separate finger regions')
+    expect_rejection(overhang=.05, message='separate finger regions')
+
+
+def check_finger_base():
+    arm, mesh, mapping, _ = fixture(weak_base=.06)
+    before = [skin(mesh, v.index) for v in mesh.data.vertices]
+    original = geometry_signature(mesh)
+    roles, profile = apply_profile(arm, [mesh], mapping, 'advanced', True)
+    base, middle = (roles[f'right_finger_0_{i}'] for i in (0, 1))
+    assert set(profile['finger_repairs']) == {base}
+    assert profile['finger_repairs'][base]['donor'] == middle
+    assert profile['finger_repairs'][base]['vertices'] == 8
+    for v, old in zip(mesh.data.vertices, before):
+        if not v.co.x < -.75:
+            continue
+        current = skin(mesh, v.index)
+        if base in old:
+            assert set(current) == {base, middle} and current[base] >= .12
+            assert abs(sum(current.values()) - 1.) < 1e-6
+        else:
+            assert current == old
+    assert geometry_signature(mesh) == original
+    expect_rejection(weak_base=0., message='usable mesh weights')
+    expect_rejection(weak_base=.06, wrong_donor=True, message='usable mesh weights')
+    expect_rejection(weak_base=.06, joined=True, split_seam=True, message='appears joined')
+
+
 def check_twist_continuity():
     arm, mesh, mapping, _ = fixture()
     mapping, profile = apply_profile(arm, [mesh], mapping, 'advanced', False)
@@ -295,6 +344,8 @@ def check_twist_continuity():
 
 def main():
     check_finger_transition()
+    check_finger_base()
+    check_finger_fit()
     check_twist_continuity()
     raw, raw_mesh, raw_mapping, raw_rings = fixture()
     baseline = {sign: pose_extension(raw, raw_mesh, raw_mapping, raw_rings, sign) for sign in (-90, 90)}

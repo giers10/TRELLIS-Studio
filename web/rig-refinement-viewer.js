@@ -103,7 +103,13 @@ function bendElbow({model, nodes, entries}, semantics, side, angle) {
   if (axis.lengthSq() < 1e-10) return;
   const inverseParent = elbow.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
   axis.normalize().applyQuaternion(inverseParent);
-  elbow.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, THREE.MathUtils.degToRad(angle)));
+  const radians = THREE.MathUtils.degToRad(angle);
+  const helper = joint(`${side}_elbow_bend`);
+  if (helper?.parent === elbow) {
+    const localAxis = axis.clone().applyQuaternion(elbow.quaternion.clone().invert());
+    helper.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(localAxis, -radians / 2));
+  }
+  elbow.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, radians));
   model.updateMatrixWorld(true);
 }
 

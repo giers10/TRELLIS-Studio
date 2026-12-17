@@ -140,6 +140,23 @@ with TemporaryDirectory(prefix='trellis-generated-motion-') as directory:
         reject(lambda scale=scale:gm.gltf_rig({'nodes':[{'scale':scale}]}),expected)
     gm.gltf_rig({'nodes':[{'scale':[1.0000282526,.9999997616,1.0000082254]}]})
     reject(lambda:gm.gltf_rig({'nodes':[{'scale':[1.001,1,1]}]}),'Nonuniform')
+    # Blender can export near-unit scales on joints. A rotated child
+    # accumulates enough numerical shear to trip the world-space check.
+    rotation=gm.Rotation.from_euler('z',45,degrees=True)
+    paired=[{'children':[1], 'scale':[1.000017,1.,1.]},
+            {'translation':[0.,1.,0.], 'rotation':rotation.as_quat().tolist()}]
+    joint_data={'nodes':paired,'skins':[{'joints':[0,1]}]}
+    _,local,world,orientations,_=gm.gltf_rig(joint_data)
+    np.testing.assert_array_equal(local[0],gm.local_matrix(paired[0]))
+    np.testing.assert_array_equal(world[1],gm.local_matrix(paired[0])@gm.local_matrix(paired[1]))
+    np.testing.assert_allclose(orientations[1],rotation.as_matrix(),atol=1e-12)
+    # Keep rejection for non-joints, larger differences and explicit matrices.
+    reject(lambda:gm.gltf_rig({'nodes':paired}),'sheared')
+    paired[0]['scale']=[1.00004,1.,1.]
+    reject(lambda:gm.gltf_rig(joint_data),'sheared')
+    almost=np.eye(4);almost[0,1]=1.01e-5
+    paired[0]={'children':[1],'matrix':almost.T.ravel().tolist()}
+    reject(lambda:gm.gltf_rig(joint_data),'sheared')
     shear=np.eye(4);shear[0,1]=shear[1,0]=.2;shear[2,2]=np.sqrt(1.04)
     reject(lambda:gm.gltf_rig({'nodes':[{'matrix':shear.T.reshape(-1).tolist()}]}),'sheared')
     reflection=np.diag([-1.,1.,1.,1.])
@@ -168,9 +185,17 @@ with TemporaryDirectory(prefix='trellis-generated-motion-') as directory:
         advanced['nodes'].append({'name':name,'translation':(np.asarray(advanced['nodes'][hand]['translation'])*.5).tolist()})
         advanced['nodes'][forearm]['children'].append(helper)
         saved[side+'_forearm_twist']=name;helpers[side]=helper
+    bends = {}
+    for role, (_, joint, _) in gm.BEND_JOINTS.items():
+        parent = mapping[next(key for key, value in gm.SOMA_TO_SEMANTIC.items() if value == joint)]
+        name = 'Studio_' + role
+        bends[role] = len(advanced['nodes'])
+        advanced['nodes'].append({'name':name, 'translation':[0.,0.,0.]})
+        advanced['nodes'][parent].setdefault('children', []).append(bends[role])
+        saved[role] = name
     _,_,world,_,_=gm.gltf_rig(advanced)
     for skin in advanced['skins']:
-        skin['joints'].extend(helpers.values())
+        skin['joints'].extend([*helpers.values(), *bends.values()])
         binds=np.array([np.linalg.inv(world[node]) for node in skin['joints']])
         skin['inverseBindMatrices']=gm.append_access(advanced,advanced_binary,binds.transpose(0,2,1).reshape(-1,16),'MAT4')
     advanced_path=folder/'advanced.glb';gm.write_glb(advanced_path,advanced,advanced_binary)
@@ -185,11 +210,18 @@ with TemporaryDirectory(prefix='trellis-generated-motion-') as directory:
         assert set(driven['forearm_helpers']['nodes'])=={'left','right'}
         descriptor,payload=gm.read(driven_path);clip=descriptor['animations'][-1]
         gm.verify_preservation(advanced,advanced_binary,descriptor,payload)
+        for helper in bends.values():
+            assert any(c['target'] == {'node':helper, 'path':'rotation'} for c in clip['channels'])
         for helper in helpers.values():
             channel=next(c for c in clip['channels'] if c['target']=={'node':helper,'path':'rotation'})
             values=gm.accessor(descriptor,payload,clip['samplers'][channel['sampler']]['output'])
             expected=gm.Rotation.from_rotvec([np.pi/4,0,0]).as_quat()
             assert np.min(abs(values@expected))>1-1e-6
+    invalid = copy.deepcopy(advanced)
+    invalid['nodes'][bends['right_knee_bend']]['translation'] = [0, .04, 0]
+    gm.write_glb(folder/'invalid-bend.glb', invalid, advanced_binary)
+    reject(lambda:gm.append_generated_motion(folder/'invalid-bend.glb', folder/'bad-bend.glb', motion_path=wrist_path,
+           skeleton=skeleton, clip_name='Invalid bend', target_mapping=saved), 'bend helper')
     invalid=copy.deepcopy(advanced);invalid['nodes'][helpers['left']]['translation']=[0,0,0]
     gm.write_glb(folder/'invalid-helper.glb',invalid,advanced_binary)
     reject(lambda:gm.append_generated_motion(folder/'invalid-helper.glb',folder/'bad-helper.glb',motion_path=wrist_path,
