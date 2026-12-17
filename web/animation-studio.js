@@ -205,7 +205,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   const advanced=profiles&&$('rigProfile').value==='advanced';
   $('rigModeField').hidden=step!==0||!creatureRigAvailable;
   $('rigProfileFields').hidden=!profiles;
-  $('rigFingerField').hidden=$('rigAdvancedHint').hidden=!advanced;
+  $('rigFingerField').hidden=$('rigBendField').hidden=$('rigAdvancedHint').hidden=!advanced;
   $('rigCreatureStep').hidden=!creature;
   $('rigTransformStep').hidden=step!==0||creature;
   $('rigLandmarkStep').hidden=step!==1;
@@ -229,7 +229,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   document.body.classList.add('rig-preparing');rigJobId=getJob()?.id;savedLandmarks=null;
   $('rigSetup').hidden=false;$('animationLibraryControls').hidden=true;
   $('rigMode').value=track==='creature'&&creatureRigAvailable?'creature':'humanoid';
-  $('rigProfile').value='default';$('rigArticulatedFingers').checked=true;
+  $('rigProfile').value='default';$('rigArticulatedFingers').checked=true;$('rigBendHelpers').checked=false;
   showRigStep(0);rotation.forEach(s=>s.value=0);
   $('rigHeight').value=Math.min(3,Math.max(.2,getJob()?.result?.height_m||1.7));
   $('rigOffset').value=0;$('rigSymmetry').checked=true;
@@ -260,7 +260,11 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   }
   if(!creature){
    options.landmarks=rigSetup.getLandmarks();
-   if(advanced){options.profile='advanced';options.articulated_fingers=$('rigArticulatedFingers').checked;}
+   if(advanced){
+    options.profile='advanced';
+    options.articulated_fingers=$('rigArticulatedFingers').checked;
+    if($('rigBendHelpers').checked)options.bend_helpers=true;
+   }
   }
   button.disabled=true;$('animationNotice').textContent=creature?'Queueing the skeleton prediction…':'';
   try{

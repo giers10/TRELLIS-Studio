@@ -300,6 +300,7 @@ class AnimationRemoval(Contract):
 class Rig(Contract):
     mode: Literal['humanoid', 'creature'] | None = None
     profile: Literal['auto', 'advanced'] | None = None
+    bend_helpers: bool | None = Field(default=None, description='Add elbow and knee deformation helpers to an Advanced humanoid rig.')
     articulated_fingers: bool | None = Field(default=None, description='Enable independent finger joints with the Advanced rig. Requires separated fingers.')
     rotation:tuple[float,float,float]=(0,0,0)
     height_m:float=Field(default=1.7,ge=.2,le=3)
@@ -311,7 +312,7 @@ class Rig(Contract):
         from rig_landmarks import validate_rig_options
         if isinstance(value,dict):
             raw = {k: v for k, v in value.items()
-                   if k not in ('landmarks', 'mode', 'profile', 'articulated_fingers') or v is not None}
+                   if k not in ('landmarks', 'mode', 'profile', 'articulated_fingers', 'bend_helpers') or v is not None}
             validate_rig_options(raw)
         return value
 

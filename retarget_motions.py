@@ -3,6 +3,7 @@ from pathlib import Path
 import bpy,math,itertools
 from mathutils import Vector,Quaternion
 from retarget_catalogue import BY_ID
+from humanoid_mapping import BEND_JOINTS
 from studio_import import animation_recipe
 
 ROOT=Path(__file__).resolve().parent
@@ -36,6 +37,16 @@ def drive_forearm_twists(target, mapping, twists, rest, rest_heads, *, fraction=
             angle += math.tau * round((previous.get(side, angle) - angle) / math.tau)
             previous[side] = angle
         target.pose.bones[name].rotation_quaternion = Quaternion(rest[name].inverted() @ world_axis, angle*fraction)
+
+
+def drive_bend_helpers(target, mapping, bends, rest):
+    """Cancel half of the parent joint's rotation in each helper's local frame."""
+    for role, name in bends.items():
+        parent = mapping[BEND_JOINTS[role][1]]
+        basis = rest[name].inverted() @ rest[parent]
+        delta = target.pose.bones[parent].rotation_quaternion
+        half = Quaternion().slerp(delta.inverted(), .5)
+        target.pose.bones[name].rotation_quaternion = basis @ half @ basis.inverted()
 
 
 def blend_crouch_pose(idle, crouched, weight, finger_parents=()):
@@ -192,6 +203,8 @@ def author(scene,target,target_mapping,requests,height,*,profile=None):
                 # Keep the foot orientation from the authored clip after the leg solve.
                 world=desired[foot.name];foot.rotation_quaternion=rest[foot.name].inverted()@rest[foot.parent.name]@desired[foot.parent.name].inverted()@world
             drive_forearm_twists(target, mapping, twists, rest, rest_heads, previous=twist_angles)
+            if profile and profile.get('bends'):
+                drive_bend_helpers(target, mapping, profile['bends'], rest)
             for name in set(mapping.values()):
                 p=target.pose.bones[name];p.keyframe_insert('rotation_quaternion',frame=frame,group=p.name)
             root.keyframe_insert('location',frame=frame,group=root.name)
