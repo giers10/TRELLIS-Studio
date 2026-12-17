@@ -401,7 +401,7 @@ def status():
                 texture_methods=dict(trellis=dict(available=True, reason=''),
                                      multiview=multiview_texture_capability(), ultratex=ultratex_texture_capability()),
                 edition='server' if WORKSPACE_CONFIG else 'desktop',
-                features=['library','metadata','trash','blender_export','uv_preview','resolution_choice','advanced_controls','generation_profiles','model_import','unirig','rig_landmarks','rig_profiles',RIG_REFINEMENT,'creature_rig','creature_motions','print_copy','asset_taxonomy','comparison','diagnostics','target_exports','batch_actions','generation_queue','collections','version_history','lods','game_preparation','motion_tools','animation_batch','animation_clip_removal','save_imported_animation','generated_animations','presentation','library_turntable','collection_transfer','rest_api_v1','mcp','refinish','repair_surface','hd_reconstruction','hd_master_finishing','pixal3d_multiview','pixal3d_face_projection','texture_projection','reference_retexture','multiview_texture_refinement','baked_game_copy','face_refinement','sculpt_workshop','reduce_mesh'], rig_profiles=['advanced'], texture_sizes=textures,supported_resolutions=resolutions)
+                features=['library','metadata','trash','blender_export','uv_preview','resolution_choice','advanced_controls','generation_profiles','model_import','unirig','automatic_rig','rig_landmarks','rig_profiles',RIG_REFINEMENT,'creature_rig','creature_motions','print_copy','asset_taxonomy','comparison','diagnostics','target_exports','batch_actions','generation_queue','collections','version_history','lods','game_preparation','motion_tools','animation_batch','animation_clip_removal','save_imported_animation','generated_animations','presentation','library_turntable','collection_transfer','rest_api_v1','mcp','refinish','repair_surface','hd_reconstruction','hd_master_finishing','pixal3d_multiview','pixal3d_face_projection','texture_projection','reference_retexture','multiview_texture_refinement','baked_game_copy','face_refinement','sculpt_workshop','reduce_mesh'], rig_profiles=['advanced'], texture_sizes=textures,supported_resolutions=resolutions)
 
 @app.get('/api/components')
 def components():
@@ -592,7 +592,7 @@ async def rig_model(identifier: str, request: Request):
             skinned = bool((await asyncio.to_thread(validate_glb, model)).get('skins'))
         except ValueError as error:
             raise HTTPException(400, 'Choose a valid GLB model.') from error
-        if skinned and (creature or advanced):
+        if skinned and (creature or advanced or options.get('automatic')):
             raise HTTPException(409, 'Open the original unrigged model to create this rig.')
         if skinned and options.get('landmarks'):
             raise HTTPException(409, 'This model already has a skeleton. Landmark placement requires an unrigged copy.')

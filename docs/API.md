@@ -144,7 +144,16 @@ the model keeps its previous published clip set until the transaction succeeds. 
 cancelled or interrupted edit leaves that model available. If another operation changes
 the source GLB before publication, the edit is rejected and can be requested again.
 
-`POST /models/{id}/rig` accepts `rotation`, `height_m`, `offset_m` and an optional
+When `/status` advertises `automatic_rig`, send `{"automatic":true}` alone to
+`POST /models/{id}/rig` to predict a skeleton and skin weights on an unskinned
+copy. The job preserves source placement and scale. Supplying setup options in
+the same request is invalid. An existing skin returns HTTP 409.
+A completed job includes `result.rig_verification` with the number of joints,
+primitives and vertex records checked. Inspect `result.rig_warning` when present.
+An empty `humanoid_mapping` means the rig has no confirmed humanoid match.
+A recognized creature can include `result.creature_family`.
+
+For guided setup, `POST /models/{id}/rig` accepts `rotation`, `height_m`, `offset_m` and an optional
 `landmarks` object for an unrigged humanoid in an A-pose or T-pose. The complete
 set is required: `chin`, `groin`, `left_shoulder`, `right_shoulder`, `left_elbow`,
 `right_elbow`, `left_wrist`, `right_wrist`, `left_knee`, `right_knee`, `left_ankle`

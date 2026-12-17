@@ -146,6 +146,12 @@ except ValueError as error:
     warning=str(error);mapping={}
 
 profile = settings.get('existing_rig_profile')
+if not mapping and profile is None and options.get('profile', 'auto') == 'auto':
+    from stylized_humanoid import infer_blender
+    mapping = infer_blender(arm, low, high)
+    if mapping:
+        warning = ''
+
 if profile is not None:
     from rig_profiles_blender import validate_profile_mapping
     if not isinstance(profile, dict) or profile.get('profile') != 'advanced':

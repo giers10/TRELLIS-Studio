@@ -2,6 +2,13 @@
 
 
 def infer_positions(positions, parents, low, high):
+    """Try the usual fit first, then confirm stylized bipeds by hierarchy."""
+    from stylized_humanoid import infer_stylized
+    return (_infer_positions(positions, parents, low, high)
+            or infer_stylized(positions, parents, low, high))
+
+
+def _infer_positions(positions, parents, low, high):
     """Infer a conservative upright humanoid map from Y-up world joint heads.
 
     This CPU-only counterpart is used by animation transfer without importing

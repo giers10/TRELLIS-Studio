@@ -31,7 +31,7 @@ with TemporaryDirectory(prefix='trellis-rig-api-') as temporary:
                             tolerance_m=.005, errors_m={'left_wrist': .061})
 
         def run(command, **_):
-            if command[0] == 'wsl.exe':
+            if command[0] in ('wsl.exe', 'setsid'):
                 app.write_json(job/'rig-work'/'landmarks-report.json',
                                dict(final_rig_verification=verification))
                 raise subprocess.CalledProcessError(15, command)
@@ -41,6 +41,7 @@ with TemporaryDirectory(prefix='trellis-rig-api-') as temporary:
             patch('studio_import.find_blender', return_value=Path('fixture-blender')),
             patch.object(subprocess, 'check_output', return_value='/fixture'),
             patch.object(subprocess, 'run', side_effect=run),
+            patch.object(sys, 'platform', 'win32' if os.name == 'nt' else 'linux'),
             patch.object(sys, 'argv', ['rig_worker.py', str(job)]),
             patch('traceback.print_exc') as log_failure,
         ):
@@ -51,12 +52,20 @@ with TemporaryDirectory(prefix='trellis-rig-api-') as temporary:
     def main(base):
         with requests.Session() as client:
             for route,code in [('/api/jobs/'+'a'*32+'/rig',201),('/api/v1/models/'+'a'*32+'/rig',202)]:
+                r=client.post(base+route,json={'automatic':True},timeout=5);assert r.status_code==code,r.text
+                copy=app.OUTPUT/r.json()['id']
+                assert json.loads((copy/'settings.json').read_text())['rig_options']=={'automatic':True}
+                assert (copy/'source.glb').read_bytes()==(app.OUTPUT/('a'*32)/'model.glb').read_bytes()
+                for bad in [{'automatic':1}, {'automatic':True, 'height_m':1.7},
+                            {'automatic':True, 'mode':'creature'}, {'automatic':True, **options}]:
+                    r=client.post(base+route,json=bad,timeout=5);assert r.status_code in (400,422),r.text
                 r=client.post(base+route,json=options,timeout=5);assert r.status_code==code,r.text
                 saved=json.loads((app.OUTPUT/r.json()['id']/'settings.json').read_text())
                 assert saved['rig_options']==options
                 bad={**options,'landmarks':{'chin':[0,.9]}}
                 r=client.post(base+route,json=bad,timeout=5);assert r.status_code in (400,422),r.text
             for route in ['/api/jobs/'+'b'*32+'/rig','/api/v1/models/'+'b'*32+'/rig']:
+                r=client.post(base+route,json={'automatic':True},timeout=5);assert r.status_code==409,r.text
                 r=client.post(base+route,json=options,timeout=5);assert r.status_code==409,r.text
                 r=client.post(base+route,json={},timeout=5);assert r.status_code in (201,202),r.text
                 saved=json.loads((app.OUTPUT/r.json()['id']/'settings.json').read_text())
@@ -94,8 +103,8 @@ with TemporaryDirectory(prefix='trellis-rig-api-') as temporary:
                     if server.started:break
                     time.sleep(.05)
                 assert server.started,'Isolated API server did not start'
-                assert 'rig_landmarks' in app.status()['features']
-                assert app.status()['default_profile']=='game_d'
+                assert {'automatic_rig','rig_landmarks'} <= set(app.status()['features'])
+                assert app.status()['default_profile'] == app.DEFAULT_PROFILE
                 main('http://127.0.0.1:'+str(port))
             finally:server.should_exit=True;thread.join(timeout=8)
     finally:
