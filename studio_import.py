@@ -165,8 +165,8 @@ def latest_workshop_glb(directory):
 
     newest = None
     try:
-        for path in Path(directory).glob('*.glb'):
-            if path.name.startswith('.'):
+        for path in Path(directory).iterdir():
+            if path.name.startswith('.') or path.suffix.lower() != '.glb':
                 continue
             try:
                 info = path.lstat()
