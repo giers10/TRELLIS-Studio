@@ -269,7 +269,8 @@
  <div id="rigProfileFields" hidden>
   <label class="field">Humanoid profile<select id="rigProfile"><option value="default">Default</option><option value="advanced">Advanced</option></select></label>
   <label class="rig-module" id="rigFingerField" hidden><input id="rigArticulatedFingers" type="checkbox" checked> Articulated fingers</label>
-  <p class="hint" id="rigAdvancedHint" hidden>Advanced adds more detail to the skeleton. Start from an unrigged humanoid with visible hands for articulated fingers.</p>
+  <label class="rig-module" id="rigBendField" hidden><input id="rigBendHelpers" type="checkbox" aria-describedby="rigAdvancedHint"> Elbow &amp; knee helpers</label>
+  <p class="hint" id="rigAdvancedHint" hidden>Advanced includes forearm twists. Add four helper bones to soften bends at the elbows and knees. Enable fingers only when the mesh has separate digits.</p>
  </div>
  <p class="hint" id="rigCreatureStep" hidden>Predict a skeleton for an unrigged model, then review its bones and branches before calculating skin weights.</p>
   <span id="rigStepLabel" class="eyebrow">01 / Size &amp; orientation</span><h2 id="rigSetupTitle">Prepare character rig</h2>

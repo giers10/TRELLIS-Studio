@@ -2,10 +2,13 @@
 
 from collections import Counter, defaultdict
 import math
+from statistics import median
 
 import bpy
+from humanoid_mapping import BEND_JOINTS
 
 _SIDES = ('left', 'right')
+_MIN_FINGER_WEIGHT = 0.12
 _PROFILES = ('advanced',)
 _BODY_PARENTS = {
     'root': None,
@@ -49,6 +52,39 @@ def _body_mapping(arm, mapping):
     return body
 
 
+def verified_landmark_body(arm, options, report):
+    """Reuse the pre-fit roles only for the verified skeleton and requested landmarks."""
+    from rig_joint_placement import landmark_anchors
+
+    error = 'The verified landmark placement does not match this skeleton. Check the rig landmarks.'
+    try:
+        if (report['applied'] is not True or report['final_rig_verification']['passed'] is not True
+                or any(report[key] != options[key] for key in ('landmarks', 'height_m', 'offset_m'))):
+            raise ValueError(error)
+        mapping = report['mapping']
+        if not isinstance(mapping, dict) or not all(isinstance(name, str) for name in mapping.values()):
+            raise ValueError(error)
+        # Some older predictions only identify the joints needed for placement.
+        # Leave those to the ordinary full-body inference path.
+        if not _BODY_PARENTS.keys() <= mapping.keys():
+            return None
+        body = _body_mapping(arm, mapping)
+        bones = list(arm.data.bones)
+        anchors = landmark_anchors([bone.name for bone in bones], body)
+        tolerance = max(.002, options['height_m'] * .003)
+        for key, index in anchors.items():
+            anchor = report['anchors'][key]
+            bone = bones[index // 2]
+            endpoint = 'tail' if index % 2 else 'head'
+            point = arm.matrix_world @ (bone.tail_local if index % 2 else bone.head_local)
+            if (anchor['bone'] != bone.name or anchor['endpoint'] != endpoint
+                    or not math.dist(point, anchor['after']) <= tolerance):
+                raise ValueError(error)
+        return body
+    except (KeyError, TypeError, IndexError, OverflowError) as exc:
+        raise ValueError(error) from exc
+
+
 def _finger_mapping(bones, body):
     fingers = {}
     for side in _SIDES:
@@ -82,7 +118,7 @@ def _finger_regions(bones, fingers):
     return result
 
 
-def _distal_mesh(arm, mesh, matrix, body, regions, geometry_hits):
+def _distal_mesh(arm, mesh, matrix, body, regions, geometry_hits, support=None):
     """Detect actual mesh connections beyond the palm and normal finger webs."""
     from mathutils import Vector
 
@@ -102,8 +138,9 @@ def _distal_mesh(arm, mesh, matrix, body, regions, geometry_hits):
             if finger[0] != side:
                 continue
             segments = []
+            shift = start - bones[chain[0]].head_local
             for name in chain:
-                head, tail = bones[name].head_local.copy(), bones[name].tail_local.copy()
+                head, tail = bones[name].head_local + shift, bones[name].tail_local + shift
                 axis = tail - head
                 endpoints.extend((head, tail))
                 # Imported leaf tails can fall short of the fingertip. Allow a
@@ -136,8 +173,17 @@ def _distal_mesh(arm, mesh, matrix, body, regions, geometry_hits):
             # glTF splits shared positions at UV and normal seams.
             key = tuple(round(value * weld) for value in point)
             crop[index] = key
-            if depth > 0.67 and ranked[1][0] - nearest >= margin:
+            if ranked[1][0] - nearest < margin:
+                continue
+            if depth > 0.67:
                 tags[key] = finger
+            elif support is not None:
+                # A wrist adjustment may push the last pivot past the actual
+                # fingertip. Require spatial and skin evidence for the same digit.
+                tip = regions[finger][0][-1]
+                group = mesh.vertex_groups.get(tip)
+                if group and any(g.group == group.index and g.weight > .5 for g in mesh.data.vertices[index].groups):
+                    support[finger][key] = point
         graph = defaultdict(set)
         for edge in mesh.data.edges:
             a, b = (crop.get(index) for index in edge.vertices)
@@ -162,6 +208,43 @@ def _distal_mesh(arm, mesh, matrix, body, regions, geometry_hits):
             if len(confirmed) > 1:
                 raise ValueError('The hand mesh appears joined between fingers. Choose rigid hands for this model.')
             geometry_hits.update(confirmed)
+
+
+def _fit_fingers(arm, meshes, body, regions):
+    """Plan a small axial translation for overextended fingers, without editing the rig."""
+    if not regions:
+        return {}
+    bones = arm.data.bones
+    inverse = arm.matrix_world.inverted_safe()
+    hits = set()
+    support = defaultdict(dict)
+    for mesh in meshes:
+        _distal_mesh(arm, mesh, inverse @ mesh.matrix_world, body, regions, hits, support)
+    missing = regions.keys() - hits
+    shifts = {}
+    for finger in sorted(missing):
+        chain, start, direction = regions[finger]
+        tip = bones[chain[-1]]
+        axis = direction.normalized()
+        offsets = [(point - tip.head_local).dot(axis) for point in support[finger].values()
+                   if (point - tip.head_local).length < 1.6 * tip.length]
+        # Distinct positions must lie behind this pivot. Keep all segment
+        # lengths and angles, placing the supported tip inside its last bone.
+        if len(offsets) < 8 or median(offsets) >= 0:
+            continue
+        distance = min(.75 * tip.length, .25 * tip.length - median(offsets))
+        shift = -axis * distance
+        regions[finger] = chain, start + shift, direction
+        shifts.update(dict.fromkeys(chain, shift))
+    if shifts:
+        # Recheck the entire hand, including welded seams and bridges,
+        # with exactly the same geometry thresholds as for an unmodified rig.
+        hits.clear()
+        for mesh in meshes:
+            _distal_mesh(arm, mesh, inverse @ mesh.matrix_world, body, regions, hits)
+    if regions.keys() - hits:
+        raise ValueError('Five separate finger regions could not be confirmed in the mesh. Choose rigid hands for this model.')
+    return shifts
 
 
 def _deformation_target(bone, retained, hands, forearms):
@@ -219,16 +302,96 @@ def _transfer_twist(weights, point, spec):
     weights[forearm] -= redistributed
 
 
-def _plan_mesh(arm, mesh, body, destinations, twist_specs, finger_regions, finger_hits, geometry_hits):
+def _bend_specs(bones, body):
+    specs = {}
+    for role, chain in BEND_JOINTS.items():
+        upper, joint, end = [bones[body[key]] for key in chain]
+        pivot = joint.head_local.copy()
+        incoming = pivot - upper.head_local
+        outgoing = end.head_local - pivot
+        span = min(incoming.length, outgoing.length)
+        name = 'Studio_' + role
+        if span < 1e-6 or (incoming + outgoing).length < span * .5 or name in bones:
+            raise ValueError('Cannot place the bend helpers. Check the joint positions and bone names.')
+        specs[role] = (name, upper.name, joint.name, pivot, outgoing, span)
+    return specs
+
+
+def _transfer_bend(weights, point, spec):
+    # Redistribute only the two adjoining bones' influence, with a smooth
+    # radial falloff around their joint. Keep clothing and unrelated groups.
+    name, upper, joint, pivot, _, span = spec
+    t = min(1., (point - pivot).length / (.45 * span))
+    share = .8 * (1. - t * t * (3. - 2. * t))
+    if share > 0:
+        weights[name] = share * (weights.get(upper, 0.) + weights.get(joint, 0.))
+        for bone in (upper, joint):
+            if bone in weights:
+                weights[bone] *= 1. - share
+
+
+def _rebalance_finger_bases(arm, plans, regions, peaks):
+    """Repair a weak first phalanx only from its own well-weighted neighbour.
+
+    Work on the final four-influence plan, after checking digit separation.
+    Missing chains, unweighted bones and ambiguous geometry still fail closed.
+    """
+    repaired = {}
+    for chain, start, _ in regions.values():
+        base, middle, tip = chain
+        if not (0 < peaks[base] < _MIN_FINGER_WEIGHT
+                and min(peaks[middle], peaks[tip]) >= _MIN_FINGER_WEIGHT):
+            continue
+        span = arm.data.bones[middle].head_local - arm.data.bones[base].head_local
+        if span.length_squared < 1e-12:
+            continue
+        candidates = []
+        support = set()
+        for mesh, _, plan in plans:
+            matrix = arm.matrix_world.inverted_safe() @ mesh.matrix_world
+            for index, row in enumerate(plan):
+                # Transfer from the dominant middle segment only. Never
+                # evict a fourth influence or borrow from a neighbouring digit.
+                if row[0][0] != middle or row[0][1] <= .5:
+                    continue
+                weights = dict(row)
+                if base not in weights and len(weights) == 4:
+                    continue
+                offset = matrix @ mesh.data.vertices[index].co - start
+                t = offset.dot(span) / span.length_squared
+                if not 0 < t < 1:
+                    continue
+                radial = (offset - t * span).length / span.length
+                # Smooth taper at the two joint centres and off the bone axis.
+                blend = min(1., t / .25, (1. - t) / .55, (.85 - radial) / .4)
+                if blend <= 0:
+                    continue
+                share = .75 * blend * blend * (3. - 2. * blend)
+                transfer = weights[middle] * share
+                weights[middle] -= transfer
+                weights[base] = weights.get(base, 0.) + transfer
+                if weights[base] >= _MIN_FINGER_WEIGHT:
+                    support.add(tuple(round(v / span.length, 4) for v in offset))
+                candidates.append((plan, index, weights))
+        # Count geometrically distinct positions, not UV seam duplicates.
+        if len(support) < 3:
+            continue
+        for plan, index, weights in candidates:
+            plan[index] = tuple(sorted(weights.items(), key=lambda item: (-item[1], item[0])))
+        previous = peaks[base]
+        peaks[base] = max(weights[base] for _, _, weights in candidates)
+        repaired[base] = dict(donor=middle, vertices=len(candidates),
+                              peak_before=previous, peak_after=peaks[base])
+    return repaired
+
+
+def _plan_mesh(arm, mesh, body, destinations, twist_specs, finger_peaks, bends):
     _check_mesh(arm, mesh)
     groups = {group.index: group.name for group in mesh.vertex_groups}
     bones = arm.data.bones
     deform = {bone.name for bone in bones if bone.use_deform}
     bone_groups = [name for name in groups.values() if name in bones]
     matrix = arm.matrix_world.inverted_safe() @ mesh.matrix_world
-    finger_names = {name for chain, _, _ in finger_regions.values() for name in chain}
-    if finger_regions:
-        _distal_mesh(arm, mesh, matrix, body, finger_regions, geometry_hits)
     plan = []
     for vertex in mesh.data.vertices:
         weights = {}
@@ -246,8 +409,11 @@ def _plan_mesh(arm, mesh, body, destinations, twist_specs, finger_regions, finge
                     f'The weighted bone {name} belongs to an unsupported branch. Use Auto to preserve it.'
                 )
             weights[keep] = weights.get(keep, 0.0) + entry.weight
-            if name in finger_names and entry.weight >= 0.12:
-                finger_hits.add(name)
+        if bends:
+            point = matrix @ vertex.co
+            for spec in bends.values():
+                if spec[1] in weights or spec[2] in weights:
+                    _transfer_bend(weights, point, spec)
         for spec in twist_specs.values():
             if spec[1] in weights:
                 _transfer_twist(weights, matrix @ vertex.co, spec)
@@ -258,11 +424,16 @@ def _plan_mesh(arm, mesh, body, destinations, twist_specs, finger_regions, finge
         total = sum(weight for _, weight in largest)
         if not math.isfinite(total) or total <= 0:
             raise ValueError('Every skinned vertex needs at least one usable bone weight. Check the source rig.')
-        plan.append(tuple((name, weight / total) for name, weight in largest))
+        row = tuple((name, weight / total) for name, weight in largest)
+        if finger_peaks:
+            for name, weight in row:
+                if name in finger_peaks:
+                    finger_peaks[name] = max(finger_peaks[name], weight)
+        plan.append(row)
     return mesh, bone_groups, plan
 
 
-def _edit_hierarchy(arm, retained, additional):
+def _edit_hierarchy(arm, retained, additional, finger_shifts):
     bpy.context.view_layer.objects.active = arm
     arm.select_set(True)
     bpy.ops.object.mode_set(mode='EDIT')
@@ -279,6 +450,10 @@ def _edit_hierarchy(arm, retained, additional):
         for bone in list(bones):
             if bone.name not in retained:
                 bones.remove(bone)
+        for name in finger_shifts:
+            bones[name].use_connect = False
+        for name, shift in finger_shifts.items():
+            bones[name].translate(shift)
         for name, parent, head, tail in additional:
             bone = bones.new(name)
             bone.head = head
@@ -319,6 +494,14 @@ def validate_profile_mapping(arm, mapping, profile):
     if has_fingers:
         expected.update(finger_roles)
     expected.update(f'{side}_forearm_twist' for side in _SIDES)
+    if BEND_JOINTS.keys() & mapping.keys():
+        expected.update(BEND_JOINTS)
+        for role, (_, joint, _) in BEND_JOINTS.items():
+            parent = bones[body[joint]]
+            helper = bones.get(mapping.get(role, ''))
+            if (not helper or helper.name != 'Studio_' + role or helper.parent != parent or helper.children
+                    or (helper.head_local - parent.head_local).length > 1e-5):
+                raise ValueError('The stored profile contains an invalid elbow or knee helper.')
     if set(mapping) != expected or len(mapping) != len(bones) or set(mapping.values()) != {bone.name for bone in bones}:
         raise ValueError('The stored profile does not match the bones in this model.')
     for side in _SIDES:
@@ -342,7 +525,7 @@ def validate_profile_mapping(arm, mapping, profile):
     return dict(mapping)
 
 
-def apply_profile(arm, meshes, mapping, profile, articulated_fingers):
+def apply_profile(arm, meshes, mapping, profile, articulated_fingers, *, bend_helpers=False):
     """Adapt a private, newly skinned humanoid while retaining its rest geometry."""
     if profile not in _PROFILES:
         raise ValueError('Unknown configurable rig profile.')
@@ -361,21 +544,32 @@ def apply_profile(arm, meshes, mapping, profile, articulated_fingers):
     hands = {body[f'{side}_hand']: bones[body[f'{side}_hand']] for side in _SIDES}
     forearms = {body[f'{side}_hand']: bones[body[f'{side}_forearm']] for side in _SIDES}
     destinations = {bone.name: _deformation_target(bone, retained, hands, forearms) for bone in bones}
+    if type(bend_helpers) is not bool:
+        raise ValueError('Bend helpers must be a boolean.')
+    bends = _bend_specs(bones, body) if bend_helpers else {}
+    if any(mesh.vertex_groups.get(spec[0]) for mesh in meshes for spec in bends.values()):
+        raise ValueError('A Studio bend helper conflicts with an existing vertex group.')
     twist_specs = _twist_specs(bones, body)
     if any(mesh.vertex_groups.get(spec[0]) for mesh in meshes for spec in twist_specs.values()):
         raise ValueError('A Studio twist bone name conflicts with a source vertex group.')
     regions = _finger_regions(bones, fingers) if articulated else {}
-    hits = set()
-    geometry_hits = set()
-    plans = [_plan_mesh(arm, mesh, body, destinations, twist_specs, regions, hits, geometry_hits)
-             for mesh in meshes]
-    if regions.keys() - geometry_hits:
-        raise ValueError('Five separate finger regions could not be confirmed in the mesh. Choose rigid hands for this model.')
-    if set(fingers.values()) - hits:
+    peaks = dict.fromkeys(fingers.values(), 0.)
+    plans = [_plan_mesh(arm, mesh, body, destinations, twist_specs, peaks, bends) for mesh in meshes]
+    finger_shifts = _fit_fingers(arm, meshes, body, regions)
+    repaired = _rebalance_finger_bases(arm, plans, regions, peaks)
+    if any(peak < _MIN_FINGER_WEIGHT for peak in peaks.values()):
         raise ValueError('Each finger joint needs usable mesh weights. Choose rigid hands for this model.')
     additional = [(name, parent, head + axis * 0.5, head + axis * 0.9)
                   for name, parent, head, axis in twist_specs.values()]
-    _edit_hierarchy(arm, retained, additional)
+    bend_names = {role: spec[0] for role, spec in bends.items()}
+    if bends:
+        used = {name for _, _, plan in plans for weights in plan for name, _ in weights}
+        if set(bend_names.values()) - used:
+            raise ValueError('No usable skin weights at one or more elbows or knees. Check placement or disable bend helpers.')
+        additional.extend((name, joint, pivot, pivot + axis * .25)
+                          for name, _, joint, pivot, axis, _ in bends.values())
+        roles.update(bend_names)
+    _edit_hierarchy(arm, retained, additional, finger_shifts)
     twists = {side: spec[0] for side, spec in twist_specs.items()}
     roles.update({f'{side}_forearm_twist': name for side, name in twists.items()})
     for mesh, groups, weights in plans:
@@ -387,4 +581,8 @@ def apply_profile(arm, meshes, mapping, profile, articulated_fingers):
         'joint_count': len(arm.data.bones),
         'max_influences': 4,
         'twists': twists,
+        **({'bends': bend_names} if bends else {}),
+        **({'finger_repairs': repaired} if repaired else {}),
+        **({'fitted_fingers': [chain[0] for chain, _, _ in regions.values()
+                               if chain[0] in finger_shifts]} if finger_shifts else {}),
     }

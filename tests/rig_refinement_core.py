@@ -15,7 +15,7 @@ from glb_data import accessor, posed_bounds, read
 from rig_refinement import inspect_rig, validate_refinement_against, write_refined_rig
 
 
-def fixture_target(path, *, scale=1.2, advanced=True, animated=True):
+def fixture_target(path, *, scale=1.2, advanced=True, animated=True, bends=False):
     positions = {
         'Hips': (None, (0, 1, 0)), 'Spine1': ('Hips', (0, .08, 0)),
         'Spine2': ('Spine1', (0, .10, 0)), 'Chest': ('Spine2', (0, .10, 0)),
@@ -34,6 +34,9 @@ def fixture_target(path, *, scale=1.2, advanced=True, animated=True):
         )})
         if advanced:
             positions[side + 'ForeArm_StudioTwist'] = (side + 'ForeArm', (sign * .14, 0, 0))
+        if bends:
+            for role, parent in [('elbow', 'ForeArm'), ('knee', 'Shin')]:
+                positions[f'Studio_{side.lower()}_{role}_bend'] = (side + parent, (0, 0, 0))
     nodes = [{'name': name, 'translation': list(point)} for name, (_, point) in positions.items()]
     ids = {node['name']: index for index, node in enumerate(nodes)}
     for name, (parent, _) in positions.items():
@@ -166,6 +169,16 @@ def main():
         reject(lambda: validate_refinement_against(source, {**request, 'joints': [{'id': helper['id'], 'position': position}]}, mapping), 'unsupported')
         reject(lambda: validate_refinement_against(source, {**request, 'joints': [{'id': elbow['id'], 'position': [0, 0, 0]}]}, mapping), 'adjustment limit')
         reject(lambda: validate_refinement_against(source, {**request, 'joints': [{'id': elbow['id'], 'position': elbow['position']}]}, mapping), 'move at least one')
+
+        support = root / 'bends.glb'
+        support_map, _ = fixture_target(support, bends=True)
+        setup = inspect_rig(support, support_map)
+        assert len(setup['derived_joints']) == 6
+        copy = root / 'bends-edited.glb'
+        write_refined_rig(support, copy, {**request, 'revision': setup['revision']}, support_map)
+        updated = {j['semantic']: j for j in inspect_rig(copy, support_map)['joints']}
+        assert not updated['left_elbow_bend']['editable']
+        np.testing.assert_allclose(updated['left_elbow_bend']['position'], position, atol=1e-6)
 
         invalid = root / 'invalid.glb'
         before['extensionsUsed'] = ['KHR_animation_pointer']

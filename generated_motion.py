@@ -18,7 +18,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from glb_data import read, accessor, animation_info, posed_bounds
-from humanoid_mapping import infer_positions
+from humanoid_mapping import BEND_JOINTS, infer_positions
 
 SOMA_TO_SEMANTIC = {
     'Hips':'root', 'Spine1':'spine_1', 'Spine2':'spine_2', 'Chest':'spine',
@@ -185,6 +185,38 @@ def advanced_twist_nodes(data, mapping, target_mapping, parents, rest):
     return helpers
 
 
+def advanced_bend_nodes(data, mapping, target_mapping, parents, rest):
+    """Optional Advanced helpers coincide with their parent joint, on both sides."""
+    by_name = {data['nodes'][i]['name']: i for i in data['skins'][0]['joints']}
+    supplied = target_mapping if isinstance(target_mapping, dict) else {}
+    body = {role: mapping[key] for key, role in SOMA_TO_SEMANTIC.items()}
+    helpers = {}
+    for role, (upper, joint, _) in BEND_JOINTS.items():
+        name = 'Studio_' + role
+        node = by_name.get(name)
+        if node is None and role not in supplied:
+            continue
+        pivot = body[joint]
+        if (node is None or supplied.get(role, name) != name or parents.get(node) != pivot
+                or parents.get(pivot) != body[upper] or data['nodes'][node].get('children')
+                or 'matrix' in data['nodes'][node]
+                or np.linalg.norm(rest[node][:3, 3] - rest[pivot][:3, 3]) > 1e-5):
+            raise ValueError('The Advanced bend helper does not match this skeleton.')
+        helpers[role] = (node, pivot, body[upper])
+    if helpers and helpers.keys() != BEND_JOINTS.keys():
+        raise ValueError('Advanced animation transfer requires all four bend helpers.')
+    return helpers
+
+
+def drive_advanced_bends(desired, helpers, rest_rot):
+    for node, pivot, upper in helpers.values():
+        lower_motion = desired[pivot] @ rest_rot[pivot].T
+        upper_motion = desired[upper] @ rest_rot[upper].T
+        delta = Rotation.from_matrix(lower_motion @ upper_motion.T)
+        half = Rotation.from_rotvec(.5 * delta.as_rotvec()).as_matrix()
+        desired[node] = half @ upper_motion @ rest_rot[node]
+
+
 def drive_advanced_twists(desired, helpers, rest, rest_rot, previous=None):
     """Use the same half-wrist axial rotation as authored Blender motions."""
     for side, (node, forearm, hand) in helpers.items():
@@ -211,6 +243,7 @@ def solve_clip(data,binary,skeleton,motion, *, fps=30, inplace=False, leg_ik=Tru
     parents,local,rest,rest_rot,order=gltf_rig(data)
     mapping, mapping_method = resolve_target_mapping(data,binary,target_mapping)
     twists = advanced_twist_nodes(data,mapping,target_mapping,parents,rest)
+    bends = advanced_bend_nodes(data,mapping,target_mapping,parents,rest)
     for s in mapping:
         if s not in lookup:raise ValueError('Source joint missing: '+s)
     inverse={t:s for s,t in mapping.items()}
@@ -239,7 +272,7 @@ def solve_clip(data,binary,skeleton,motion, *, fps=30, inplace=False, leg_ik=Tru
     horizontal=roots[0].copy();horizontal[1]=0
     root_delta=(roots-horizontal-np.array([0,source_ground,0]))*scale
     if inplace:root_delta[:,[0,2]]=0
-    result_rot={i:[] for i in [*mapping.values(), *(helper[0] for helper in twists.values())]};result_trans=[]
+    result_rot={i:[] for i in [*mapping.values(), *(helper[0] for helper in twists.values()), *(helper[0] for helper in bends.values())]};result_trans=[]
     foot_positions={side:[] for side in ('Left','Right')}
     toe_positions={side:[] for side in ('Left','Right')}
     target_head_positions=[]
@@ -288,6 +321,7 @@ def solve_clip(data,binary,skeleton,motion, *, fps=30, inplace=False, leg_ik=Tru
                     desired[bone]=swing(desired[bone]@axis,vector)@desired[bone]
                 positions[shin]=knee;positions[foot]=ankle
         drive_advanced_twists(desired,twists,rest,rest_rot,twist_angles)
+        drive_advanced_bends(desired, bends, rest_rot)
         # Re-evaluate positions from corrected parent rotations; these are the
         # transforms the GLB player will actually apply, including ankle/toes.
         for i in order:

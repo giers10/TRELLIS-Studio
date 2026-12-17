@@ -1,12 +1,22 @@
 """Conservative geometric humanoid mapping shared by authored motion tools."""
 
 
-def infer_positions(positions, parents, low, high):
+# Roles are stable across the Blender and glTF animation paths.
+BEND_JOINTS = {
+    f'{side}_{joint}_bend': tuple(f'{side}_{part}' for part in chain)
+    for side in ('left', 'right')
+    for joint, chain in (('elbow', ('arm', 'forearm', 'hand')), ('knee', ('leg', 'shin', 'foot')))
+}
+
+
+def infer_positions(positions, parents, low, high, *, narrow_only=False):
     """Infer a conservative upright humanoid map from Y-up world joint heads.
 
     This CPU-only counterpart is used by animation transfer without importing
     Blender. Ambiguous, branched central chains and short/twisted limb chains
     are rejected instead of being treated as a generic humanoid.
+    Blender uses narrow_only to recover only a missed narrow A-pose, never
+    to override other rejections from its bone-based mapper.
     """
     import numpy as np
 
@@ -44,9 +54,11 @@ def infer_positions(positions, parents, low, high):
 
     try:
         mapping = {}
+        used_narrow = False
         for side, sign in [('left', 1), ('right', -1)]:
             for kind in ('leg', 'arm'):
                 candidates = []
+                narrow = []
                 for name, head in points.items():
                     child = main_child(name)
                     if child is None:
@@ -63,10 +75,27 @@ def infer_positions(positions, parents, low, high):
                             continue
                         score = abs((head[1]-low[1])/height-.54)+abs(head[0]-center)/height*.2
                     else:
-                        if not (low[1]+height*.57 < head[1] < low[1]+height*.90 and abs(head[0]-center) > height*.07 and sign*vector[0] > height*.065 and abs(vector[1]) < height*.23 and sign*next_vector[0] > height*.04):
+                        # Keep the existing wide A/T candidates first. A narrow
+                        # arm must point down AND out on both segments.
+                        shoulder = sign * (head[0] - center) / height
+                        reach = sign * vector[0] / height
+                        forearm_reach = sign * next_vector[0] / height
+                        if not (low[1]+height*.57 < head[1] < low[1]+height*.90
+                                and abs(vector[1]) < height*.23):
                             continue
-                        score = abs(head[0]-center)/height+abs(vector[1])/height
+                        score = shoulder + abs(vector[1])/height
+                        if not (shoulder > .07 and reach > .065 and forearm_reach > .04):
+                            # The pelvis landmark can be off the shoulder midline.
+                            # Check shoulder width as a pair at the chest below.
+                            if (reach > .04 and forearm_reach > .035
+                                    and reach + forearm_reach > .08 and vector[1] < -height*.065
+                                    and -height*.23 < next_vector[1] < -height*.065):
+                                narrow.append((score, name, child))
+                            continue
                     candidates.append((score, name, child))
+                if not candidates and len(narrow) == 1:
+                    candidates = narrow
+                    used_narrow = True
                 candidates.sort()
                 if not candidates or (len(candidates) > 1 and abs(candidates[0][0]-candidates[1][0]) < .005):
                     return {}
@@ -84,9 +113,37 @@ def infer_positions(positions, parents, low, high):
                 return {}
             mapping[side+'_toe'] = toe
             mapping[side+'_clavicle'] = clavicle
+        if narrow_only and not used_narrow:
+            return {}
         root = next(name for name in ancestors(mapping['left_leg']) if name in ancestors(mapping['right_leg']))
         mapping['root'] = root
         chest = next(name for name in ancestors(mapping['left_clavicle']) if name in ancestors(mapping['right_clavicle']))
+        if used_narrow:
+            # Require both clavicles on the same chest and unambiguous
+            # shoulder -> elbow -> wrist chains before accepting less reach.
+            left = points[mapping['left_arm']][0]
+            right = points[mapping['right_arm']][0]
+            if left - right <= height*.12 or not right < points[chest][0] < left:
+                return {}
+            for side in ('left', 'right'):
+                forearm = mapping[side+'_forearm']
+                hand = mapping[side+'_hand']
+                if (parents.get(mapping[side+'_clavicle']) != chest
+                        or children[mapping[side+'_arm']] != [forearm]):
+                    return {}
+                extras = set(children[forearm]) - {hand}
+                bend = 'Studio_'+side+'_elbow_bend'
+                if bend in extras and not children[bend] and length(forearm, bend) < height*1e-5:
+                    extras.remove(bend)
+                if extras:
+                    # Advanced adds a leaf halfway from elbow to wrist.
+                    if len(extras) != 1:
+                        return {}
+                    helper = extras.pop()
+                    midpoint = (points[forearm] + points[hand]) * .5
+                    if (helper not in (forearm+'_StudioTwist', 'Studio_'+side+'_forearm_twist')
+                            or children[helper] or np.linalg.norm(points[helper] - midpoint) > .02 * length(forearm, hand)):
+                        return {}
         central = []
         current = root
         while True:
@@ -109,7 +166,13 @@ def infer_positions(positions, parents, low, high):
     except (KeyError, StopIteration, ValueError):
         return {}
 
-def infer(arm,low,high):
+
+def infer(arm, low, high):
+    return infer_with_warning(arm, low, high)[0]
+
+
+def infer_with_warning(arm, low, high):
+    """Use one Blender mapper before landmark placement and after skinning."""
     bones=list(arm.data.bones);height=high.z-low.z
     world={b.name:(arm.matrix_world@b.head_local,arm.matrix_world@b.tail_local) for b in bones}
     roots=[b for b in bones if not b.parent]
@@ -133,11 +196,24 @@ def infer(arm,low,high):
                     if not (low.z+height*.57<h.z<low.z+height*.9 and abs(h.x-cx)>height*.07 and sign*v.x>height*.065 and abs(v.z)<height*.23 and sign*(ct.x-ch.x)>height*.04):continue
                     score=abs(h.x-cx)/height+abs(v.z)/height
                 candidates.append((score,b,c))
-            if not candidates: raise ValueError('Humanoid limbs could not be identified with enough confidence.')
+            if not candidates: return None
             _,upper,lower=min(candidates,key=lambda x:x[0]);return upper,lower
         for label,sign in [('left',1),('right',-1)]:
             for kind in ('arm','leg'):
-                upper,lower=limb(sign,kind)
+                pair = limb(sign, kind)
+                if pair is None:
+                    if kind == 'arm':
+                        # Use actual joint heads, independent of how FBX and
+                        # glTF importers reconstruct bone tails. Convert Z-up
+                        # Blender coordinates to the Y-up motion convention.
+                        heads = {name: (p.x, p.z, -p.y) for name, (p, _) in world.items()}
+                        parents = {b.name: b.parent.name if b.parent else None for b in bones}
+                        narrow = infer_positions(heads, parents, (low.x, low.z, -high.y),
+                                                 (high.x, high.z, -low.y), narrow_only=True)
+                        if narrow:
+                            return narrow, ''
+                    raise ValueError('Humanoid limbs could not be identified with enough confidence.')
+                upper, lower = pair
                 mapping[label+'_'+kind]=upper.name;mapping[label+'_'+('forearm' if kind=='arm' else 'shin')]=lower.name
             shin=arm.data.bones[mapping[label+'_shin']]
             if shin.children:mapping[label+'_foot']=max(shin.children,key=lambda b:b.length).name
@@ -168,4 +244,4 @@ def infer(arm,low,high):
     except ValueError as error:
         warning=str(error);mapping={}
 
-    return mapping
+    return mapping, warning

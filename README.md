@@ -231,7 +231,11 @@ The initial markers are editable guides, not automatic landmark detection. Manua
 
 Choose **Advanced** on the original unrigged humanoid to add forearm twist bones.
 Use rigid hands for simple geometry or enable **Articulated fingers** on a character
-whose fingers are separated. Auto uses the existing humanoid rigging workflow.
+whose fingers are separated. On a new **Advanced** rig, turn on **Elbow & knee
+helpers** to distribute deformation across four extra bones at the joints.
+The helpers follow half the bend in Studio's library and generated motions.
+Use **Edit rig** to preview the elbow bend and check the result on your mesh.
+Auto uses the existing humanoid rigging workflow.
 
 On a completed compatible humanoid, open **Animate → Edit rig** in Desktop or
 Server. Select a joint and drag an axis or edit its coordinates in metres. Use
