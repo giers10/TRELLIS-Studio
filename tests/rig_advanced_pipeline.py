@@ -151,7 +151,7 @@ with TemporaryDirectory(prefix='trellis-advanced-pipeline-') as temporary:
         first = validate_glb(source/'model.glb')
         assert len(first['skins'][0]['joints']) == result['rig_profile']['joint_count'] == count
         assert {clip['name'] for clip in first['animations']} == {'TS_idle_1.0s'}
-        names = ['Generated_fixture_'+('long_'*14), 'Generated_'+('Ã©'*40)]
+        names = ['Generated_fixture_'+('long_'*14), 'Generated_'+('\u00e9'*40)]
         add_existing_names(source/'model.glb', names)
         append = folder/(case+'-append')
         (append/'rig-work').mkdir(parents=True)
