@@ -1,5 +1,5 @@
 import {faceSource, refinedFaceLabel} from './face-lineage.js';
-import {createStudioWorkbench} from './studio-workbench.js?v=studio-full-graph-1';
+import {createStudioWorkbench} from './studio-workbench.js?v=quad-1';
 import {createViewerLighting,createViewerStage} from './viewer-lighting.js?v=visual-refresh-2';
 import {createMaterialPreview} from './material-preview.js?v=studio-timing';
 import {createHologramViewer} from './hologram-viewer.js?v=visual-refresh-2';
@@ -241,7 +241,7 @@ new ResizeObserver(() => {
   viewport.style.setProperty('--viewer-docks-height', `${viewerDocks.offsetHeight}px`);
 }).observe(viewerDocks);
 
-function clearModel(){materialPreview?.attach(null, []);hologramViewer?.clear();animationStudio?.closeRig();followClipRoot();rigSetupViewer?.close();viewerLighting?.clear();viewerStage?.setVisible(false);setViewPreset();if(boneDots){scene.remove(boneDots);boneDots.geometry.dispose();boneDots.material.dispose();boneDots=null;}if(predictedSkeleton){scene.remove(predictedSkeleton);predictedSkeleton.geometry.dispose();predictedSkeleton.material.dispose();predictedSkeleton=null;predictedId=null;}mixer?.stopAllAction();mixer=null;clips=[];clipAction=null;$('animationPlayer').hidden=true;if(skeletonHelper){scene.remove(skeletonHelper);skeletonHelper.geometry.dispose();skeletonHelper.material.dispose();skeletonHelper=null;}if(model){scene.remove(model);disposeModel(model);}model=null;rigRestPose=null;loadedId=null;loadingId=null;}
+function clearModel(){quadWire=null;materialPreview?.attach(null, []);hologramViewer?.clear();animationStudio?.closeRig();followClipRoot();rigSetupViewer?.close();viewerLighting?.clear();viewerStage?.setVisible(false);setViewPreset();if(boneDots){scene.remove(boneDots);boneDots.geometry.dispose();boneDots.material.dispose();boneDots=null;}if(predictedSkeleton){scene.remove(predictedSkeleton);predictedSkeleton.geometry.dispose();predictedSkeleton.material.dispose();predictedSkeleton=null;predictedId=null;}mixer?.stopAllAction();mixer=null;clips=[];clipAction=null;$('animationPlayer').hidden=true;if(skeletonHelper){scene.remove(skeletonHelper);skeletonHelper.geometry.dispose();skeletonHelper.material.dispose();skeletonHelper=null;}if(model){scene.remove(model);disposeModel(model);}model=null;rigRestPose=null;loadedId=null;loadingId=null;}
 function fit(angle) {
   if (!model || !camera) return;
   let bounds = rigRefinementViewer?.bounds;
@@ -279,12 +279,33 @@ function fit(angle) {
   viewerLighting?.fit();
   setViewPreset(angle);
 }
+let quadWire=null;
+async function loadQuadWire(job,owner){
+ if(job.settings.source_kind!=='requad'||!job.result?.quad_edges)return;
+ try{
+  const response=await fetch('/api/jobs/'+job.id+'/requad/edges');
+  if(!response.ok)return;
+  const bytes=await response.arrayBuffer();
+  if(owner!==model||bytes.byteLength!==job.result.quad_edges*24)return;
+  const geom=new THREE.BufferGeometry();
+  geom.setAttribute('position',new THREE.BufferAttribute(new Float32Array(bytes),3));
+  quadWire=new THREE.LineSegments(geom,new THREE.LineBasicMaterial({color:0x12202a,depthWrite:false,toneMapped:false}));
+  quadWire.name='ReQuad topology';
+  quadWire.raycast=()=>{};
+  quadWire.visible=false;
+  quadWire.renderOrder=2;
+  owner.add(quadWire);
+  materials();
+ }catch(error){console.warn('Quad edge preview unavailable',error);}
+}
 function materials(){
  const mode=$('materialMode').value;
+ if(quadWire)quadWire.visible=wire;
+ $('wireframe').title=quadWire?'Show editable ReQuad edges':'Wireframe';
  hologramViewer?.setModel(model,mode==='hologram');
  viewerStage?.setVisible(!!model);
  const badge=viewport.querySelector('.viewport-badge>span:last-child');
- if(badge)badge.textContent=' / '+({pbr:'PBR',clay:'CLAY',normal:'NORMALS',hologram:'HOLOGRAM · PREVIEW'}[mode]||'PBR');
+ if(badge)badge.textContent=quadWire&&wire?' / QUAD EDGES':' / '+({pbr:'PBR',clay:'CLAY',normal:'NORMALS',hologram:'HOLOGRAM · PREVIEW'}[mode]||'PBR');
  model?.traverse(mesh=>{
   if(!mesh.isMesh)return;
   const base=mesh.userData.baseMaterials;
@@ -296,7 +317,12 @@ function materials(){
    if(mode==='clay')return new THREE.MeshStandardMaterial({color:0xa8b4b5,roughness:.7,metalness:0,side});
    return new THREE.MeshNormalMaterial({side});
   });
-  chosen.forEach(material=>material.wireframe=wire);
+  chosen.forEach(material=>{
+   material.wireframe=wire&&!quadWire;
+   material.polygonOffset=Boolean(quadWire&&wire);
+   material.polygonOffsetFactor=1;
+   material.polygonOffsetUnits=1;
+  });
   mesh.material=mesh.userData.wasArray?chosen:chosen[0];
  });
 }
@@ -357,6 +383,7 @@ async function loadModel(job) {
     scene.add(model);
     setupClips(gltf);
     materials();
+    if(!preview)loadQuadWire(job,model);
     $('empty').hidden = true;
     $('viewerError').hidden = true;
     fit();
@@ -448,12 +475,13 @@ function renderSelected(){
   $('modelTitle').textContent=nameOf(j);const terrain=j.settings.asset_type==='terrain_unity',external=['imported','rigged','print'].includes(j.settings.asset_type),pixal=j.settings.engine==='pixal3d';
   const pixalSingle=pixal&&(j.settings.view_mode==='single'||j.settings.pipeline_type==='pixal3d_1024_monoview');
   const faceLabel=refinedFaceLabel(j.settings);
-  const externalLabel={print:'3D PRINT COPY',rigged:'RIG & ANIMATION',imported:'IMPORTED MODEL'}[j.settings.asset_type];
+  const externalLabel=j.settings.source_kind==='requad'?'REQUAD · TOPOLOGY':{print:'3D PRINT COPY',rigged:'RIG & ANIMATION',imported:'IMPORTED MODEL'}[j.settings.asset_type];
   const engineLabel=faceLabel || externalLabel || (terrain?'PROCEDURAL TERRAIN':workflow?`${workflowEngine} · ${resolutionOf(j)}³`
     :pixalSingle?'PIXAL3D · SINGLE IMAGE':pixal?`PIXAL3D · ${j.settings.views?.length||0} VIEWS`:`TRELLIS.2 · ${resolutionOf(j)}³`);
   $('engineLabel').textContent=engineLabel;
   $('downloadGlb').title=j.settings.asset_type==='print'?'Download print preview GLB in metres':terrain?'Download terrain GLB':'Download PBR GLB with all animations';$('sourceThumb').hidden=terrain||external;if(!terrain&&!external&&$('sourcePreview').dataset.id!==j.id){$('sourcePreview').src=`/api/jobs/${j.id}/files/input.png`;$('sourcePreview').dataset.id=j.id;}
   $('exportHint').textContent=j.settings.asset_type==='print'?'The STL uses millimetres. The Blender package includes the static source and the topology report.':terrain?'The Blender package contains the terrain mesh; the Unity export keeps a native Terrain.':'GLB includes UVs and materials. The Blender package also provides separate textures and UV layouts.';const r=j.result;$('stats').textContent=j.state==='done'||(j.operation==='animation'&&r)?(r?(terrain?`${r.dimensions_m?.[0]||j.settings.size_m} m square · elevation ${r.height_m} m · ${r.resolution}² map`:`${Number(r.triangles||0).toLocaleString('en-US')} triangles${r.bones?' · '+r.bones+' bones':''} · ${Number(r.height_m||0).toLocaleString('en-US',{maximumFractionDigits:2})} m`):'Completed model · ready to inspect'):'';
+  if(r?.quads&&j.state==='done')$('stats').textContent=Number(r.quads).toLocaleString('en-US')+' quads · '+$('stats').textContent;
   const rigPreview = usesRigPreview(j);
   const previewLoaded = loadedId === j.id && previewRevision(loadedRevision);
   if (rigPreview && previewLoaded) $('stats').textContent = draft ? 'Creature rig draft' : 'Source preview';
@@ -472,7 +500,19 @@ function renderSelected(){
     $('empty').hidden = false;
   }
   const assetLabel=faceLabel&&!j.metadata?.asset_type?'Refined face copy':assetTypeName(j.metadata?.asset_type||j.settings.asset_type);
-  const entries=[['Asset type',assetLabel],['Engine',faceLabel?'TOPOS face refinement':external?(j.settings.asset_type==='print'?'Blender voxel remesh':j.result?.rig_engine||'Local import'):terrain?'Procedural':workflow?`${workflowEngine} / ${resolutionOf(j)}³`:pixal?`Pixal3D / ${resolutionOf(j)}³`:`TRELLIS.2 / ${resolutionOf(j)}³`],['Height',j.settings.height_m+' m'],['Texture',j.settings.texture_size+' px'],['Seed',j.settings.seed??'—'],['Status',labels[j.state]||j.state],['Created',new Date(j.settings.created*1000).toLocaleDateString('en-US')]];const o=j.generation_options;
+  const entries=[['Asset type',assetLabel],['Engine',faceLabel?'TOPOS face refinement':external?(j.settings.asset_type==='print'?'Blender voxel remesh':j.result?.topology_engine||j.result?.rig_engine||'Local import'):terrain?'Procedural':workflow?`${workflowEngine} / ${resolutionOf(j)}³`:pixal?`Pixal3D / ${resolutionOf(j)}³`:`TRELLIS.2 / ${resolutionOf(j)}³`],['Height',j.settings.height_m+' m'],['Texture',j.settings.texture_size+' px'],['Seed',j.settings.seed??'—'],['Status',labels[j.state]||j.state],['Created',new Date(j.settings.created*1000).toLocaleDateString('en-US')]];const o=j.generation_options;
+  if(r?.quads){
+    entries.push(['Blender quads',Number(r.quads).toLocaleString('en-US')]);
+    if(r?.faces)entries.push(['Quad faces',(100*r.quads/r.faces).toFixed(1)+'%']);
+    if(r?.topology){
+      entries.push(['4-edge vertices',(100*r.topology.valence_four/r.vertices).toFixed(1)+'%']);
+      entries.push(['Boundary edges',r.topology.boundary_edges],['Other non-manifold edges',r.topology.non_manifold_edges]);
+    }
+    if(r?.removed_inner_triangles)entries.push(['Inner triangles removed',Number(r.removed_inner_triangles).toLocaleString('en-US')]);
+    if(r?.target_quads)entries.push(['Quad target',Number(r.target_quads).toLocaleString('en-US')]);
+    if(r?.source_triangles)entries.push(['Source triangles',Number(r.source_triangles).toLocaleString('en-US')]);
+    $('exportHint').textContent='Choose Blender for editable quads. GLB stores the same surface as triangles.';
+  }
   const textureMethod=r?.texture_method||j.settings.texture_method;
   const textureLabel=textureMethodChoices.find(([method])=>method===textureMethod)?.[1];
   const refinement=r?.finishing?.multiview_texture_refinement;

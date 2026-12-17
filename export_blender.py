@@ -29,6 +29,24 @@ for obj in scene.objects:
 for armature in arms:
     for bone in armature.pose.bones:bone.matrix_basis=Matrix.Identity(4)
 bpy.context.view_layer.update()
+if target=='blender' and len(args)==3:
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from requad_restore import restore_quads
+    # The conversion GLB uses stable TS_Mat_### names. Match by their
+    # manifest entries, then restore the converted slots (including edits).
+    materials = [(bpy.data.materials.get(item['name']), item) for item in config['materials']]
+    snapshot = [(mat, mat.use_fake_user, item) for mat, item in materials if mat]
+    for mat, _, item in snapshot:
+        mat.use_fake_user = True
+        mat.name = 'ReQuad staging ' + item['name']
+    for mat, _, item in snapshot:
+        mat.name = item['source_name']
+    original = {mat.name:mat for mat,_,_ in snapshot}
+    restore_quads(scene, Path(args[2]), export_materials=original)
+    for mat, old_flag, item in snapshot:
+        mat.name = item['name']
+        mat.use_fake_user = old_flag
+    meshes=[o for o in scene.objects if o.type=='MESH']
 bpy.ops.file.pack_all();bpy.context.preferences.filepaths.save_version=0
 if target=='blender':bpy.ops.wm.save_as_mainfile(filepath=str(folder/'model.blend'))
 else:
@@ -43,6 +61,8 @@ else:
 report=dict(target=target,dimensions_m=[high[i]-low[i] for i in range(3)],height_m=high[2]-low[2],
     bones=sum(len(a.data.bones) for a in arms),actions=[dict(name=a.name,frames=list(a.frame_range)) for a in bpy.data.actions],
     triangles=sum(len(p.vertices)-2 for m in meshes for p in m.data.polygons),materials=[m.name for m in bpy.data.materials],fps=scene.render.fps)
+if target=='blender' and len(args)==3:
+    report['quads']=sum(len(p.vertices)==4 for m in meshes for p in m.data.polygons)
 (folder/'conversion-report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
 
 if (folder/'Collisions/collision.glb').is_file():

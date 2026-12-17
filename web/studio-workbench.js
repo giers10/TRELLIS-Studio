@@ -1,7 +1,7 @@
 import {createQueueStudio} from './queue-studio.js?v=studio-full-graph-1';
 import {createWorkspaceLibrary} from './workspace-library.js?v=3.4.0';
 import {createVersionHistory} from './version-history.js?v=studio-timing';
-import {canOrientModel,createModelWorkbench,createReduceMesh} from './model-workbench.js?v=reduce-mesh-1';
+import {canOrientModel,createModelWorkbench,createReduceMesh,createReQuad} from './model-workbench.js?v=quad-1';
 import {createPresentationStudio} from './presentation-studio.js?v=3.4.0';
 import {createCollectionTransfer} from './collection-transfer.js?v=3.4.0';
 import {createFinishingBoard} from './finishing-board.js?v=studio-full-graph-1';
@@ -36,6 +36,10 @@ export async function createStudioWorkbench(context){
    if(mode==='orientation'){orientationButton=entry;orientationHint=hint;entry.disabled=true;}
    menu.append(entry);
  }
+ const reQuad=createReQuad(context);
+ const quadButton=button('ReQuad','layers','wb-menu-item',()=>{menu.hidePopover();reQuad.open(getJob());});
+ quadButton.id='prepareReQuad';quadButton.hidden=true;
+ quadButton.append(el('small','','Rebuild the topology with quads before rigging'));menu.append(quadButton);
  const reduceButton=button('Reduce Mesh','layers','wb-menu-item',()=>{menu.hidePopover();reduceMesh.open(getJob());});
  reduceButton.hidden=true;
  reduceButton.append(el('small','','Create a lighter working copy at a triangle budget'));menu.append(reduceButton);
@@ -69,6 +73,7 @@ export async function createStudioWorkbench(context){
  let queueTick=0, hasMasterFinishing=false;await workspace.init();return {
   queue,workspace,history,prepare,presentation,transfer,finishingBoard,textureProjection,bakedGameCopy,retexture,sculpt,
   setCapabilities(status){
+   quadButton.hidden=status.requad!==true;
    reduceButton.hidden=!status.features?.includes('reduce_mesh');
    sculptButton.hidden=!status.features?.includes('sculpt_workshop');
    faceButton.hidden = !status.features?.includes('face_refinement');
@@ -80,6 +85,8 @@ export async function createStudioWorkbench(context){
   update(job){
    for(const b of[prepareButton,historyButton,capture])b.disabled=!job||job.state!=='done';
    orientationButton.disabled=!canOrientModel(job);
+   quadButton.disabled=!canOrientModel(job);
+   quadButton.title=quadButton.disabled?'Select the original unrigged model':'Create an editable quad mesh';
    reduceButton.disabled=!canOrientModel(job);
    sculptButton.disabled=!canOrientModel(job);
    retextureButton.disabled=!job||job.state!=='done'||Boolean(job.media?.bones)||Boolean(job.media?.animated);
