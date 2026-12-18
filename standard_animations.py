@@ -12,6 +12,12 @@ from retarget_motions import author as author_natural_motions
 from studio_import import blender_animation_source, rewrite_animation_names
 
 def export_result(job, arm, meshes, preserved_names, result, *, save_blender=True):
+    # Restore native vertices before each GLB export to avoid accumulating
+    # bind-pose roundoff with every added motion.
+    native = job / 'requad-source.blend'
+    if native.is_file():
+        from requad_restore import restore_quads
+        result['quads'] = restore_quads(bpy.context.scene, native)
     bpy.ops.object.select_all(action='DESELECT')
     for obj in [arm, *meshes]:
         obj.select_set(True)

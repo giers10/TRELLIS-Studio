@@ -47,6 +47,7 @@
 !/figure_master_repair.py
 !/collection_preview.py
 !/collection_preview_renderer.py
+!/collection_preview_blender.py
 !/glb_data.py
 !/humanoid_mapping.py
 !/stylized_humanoid.py
@@ -317,6 +318,13 @@
 !/UniRig/apply-landmarks.py
 !/UniRig/verify-landmarks.py
 !/UniRig/restore-skin-frame.py
+!/mac_unirig.py
+!/UniRig/run-model-mac.py
+!/UniRig/mac_blender.py
+!/UniRig/mac_skin_proxy.py
+!/tests/unirig_mac.py
+!/tests/unirig_mac_inference.py
+!/docs/UNIRIG_MAC.md
 !/UniRig/transfer-skin.py
 /animations/*
 !/animations/library.json
@@ -346,6 +354,12 @@
 # Runtime payloads and public illustrations are selected explicitly too.
 /installer/*
 !/installer/setup.py
+!/installer/macos/
+/installer/macos/*
+!/installer/macos/Workshop.swift
+!/installer/macos/Info.plist
+!/installer/macos/build.sh
+!/tests/macos_workshop.py
 !/installer/install_topos.py
 !/installer/requirements-topos.txt
 !/installer/install_hi3d.py
@@ -377,6 +391,9 @@
 !/installer/manifest.json
 !/installer/pipeline.json
 !/installer/requirements-unirig.txt
+!/installer/install_unirig_mac.py
+!/installer/requirements-unirig-mac.txt
+!/installer/unirig-mac.patch
 !/installer/install_unirig.sh
 /runtime/*
 !/runtime/engine-overrides/
@@ -398,6 +415,7 @@
 !/licenses/TRELLIS-MIT.txt
 !/licenses/U2Net-LICENSE.txt
 !/licenses/UniRig-MIT.txt
+!/licenses/ComfyUI-UniRig-GPL-3.0.txt
 !/docs/screenshots/workspace.jpg
 !/docs/screenshots/animation.jpg
 !/docs/screenshots/export.jpg
@@ -828,3 +846,12 @@
 !/tests/image_views_api.py
 !/tests/image_views_native_bootstrap.py
 !/tests/image_views_ui.mjs
+
+!/requad_runtime.py
+!/requad_worker.py
+!/requad_blender.py
+!/requad_restore.py
+!/requad_shell.py
+!/docs/REQUAD.md
+!/tests/requad.py
+!/tests/requad_blender.py

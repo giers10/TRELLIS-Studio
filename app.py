@@ -31,6 +31,7 @@ from native_workflow_options import geometry_backend as workflow_geometry, setti
 from gpu_runtime import forward_gpu_to_wsl, guided_install, select_gpu
 from studio_import import FORMATS, MAX_BYTES, find_blender, validate_glb, copy_version
 from animation_edits import recover as recover_animation
+from requad_runtime import available as requad_available, trusted_native
 from glb_data import media as model_media
 from library_actions import validate_metadata,validate_ids
 from pixal3d_runtime import (VIEW_FILES, runtime_status as pixal3d_runtime_status, turnaround_description, turnaround_resolution,
@@ -62,6 +63,8 @@ if os.name=='nt':
     except (RuntimeError,ValueError,TypeError) as error:print(f'GPU pin not applied: {error}',flush=True)
 forward_gpu_to_wsl()
 def gpu_description():
+    if sys.platform == 'darwin':
+        return 'macOS · Workshop'
     try:
         visible=os.environ.get('CUDA_VISIBLE_DEVICES','').split(',')[0].strip()
         # nvidia-smi ignores CUDA_VISIBLE_DEVICES, so name the card: UUID pins on Linux and Windows, PCI-order index pins on Linux only.
@@ -185,7 +188,7 @@ def job_path(identifier):
     return folder
 
 PREPARED_OUTPUT_KINDS = ('unirig', 'animation_copy', 'texture_projection', 'baked_game_copy',
-                         'multiview_texture_refinement', 'reference_retexture', 'face_refinement', 'sculpt_copy', 'reduce', RIG_REFINEMENT)
+                         'multiview_texture_refinement', 'reference_retexture', 'face_refinement', 'sculpt_copy', 'reduce', 'requad', RIG_REFINEMENT)
 
 
 def prepared_output_ready(settings, status):
@@ -382,6 +385,8 @@ def status():
     ready = (ROOT / 'models' / 'trellis2' / 'pipeline.json').exists() and (ROOT / 'engine' / 'MODELS' / 'dinov3' / 'model.safetensors').exists()
     preview_error=guided_install_failure('trellis', runtime_ready=ready,
                                          runtime_reason='Install the TRELLIS.2 model weights.' if not ready else '')
+    if sys.platform == 'darwin' and not WORKSPACE_CONFIG:
+        preview_error = 'Workshop on macOS supports local model imports. Import a GLB in My models to get started.'
     ready=ready and not preview_error
     resolutions,textures=generation_capabilities()
     pixal3d=pixal3d_capabilities()
@@ -393,8 +398,10 @@ def status():
     return dict(ready=ready, gpu=GPU_DESCRIPTION, ram_free_gib=round(psutil.virtual_memory().available/1024**3,1),
                 active=ACTIVE if PROCESS is not None and PROCESS.poll() is None else TERRAIN_ACTIVE,
                 export_active=EXPORT_PROCESS is not None and EXPORT_PROCESS.poll() is None,
+                workshop_import=bool(sys.platform == 'darwin' and not WORKSPACE_CONFIG and os.environ.get('TRELLIS_WORKSHOP_IMPORT_DIR')),
                 resolution=DEFAULT_GENERATION['resolution'], default_profile=DEFAULT_PROFILE, local=True, studio_version=VERSION,source_revision=SOURCE_REVISION,ui_revision=UI_REVISION,multi_view=pixal3d['ready'],pixal3d=pixal3d,
                 generation_methods=generation_methods, create_master_finishing=create_master_finishing_capabilities(),
+                requad=not WORKSPACE_CONFIG and requad_available(),
                 detail_texturing=detail_texturing_capability(),
                 multiview_texture_refinement=multiview_texture_capability(),
                 ultratex_texture_refinement=ultratex_texture_capability(),
@@ -405,10 +412,14 @@ def status():
 
 @app.get('/api/components')
 def components():
-    try: runtime=json.loads((ROOT/'logs'/'components.json').read_text(encoding='utf-8-sig'))
-    except (OSError,ValueError): runtime={}
     blender=bool(find_blender())
-    unirig=runtime.get('unirig',{'ready':False,'message':'Run Open TRELLIS.cmd to check UniRig.'})
+    if sys.platform == 'darwin':
+        from mac_unirig import availability
+        unirig = availability()
+    else:
+        try: runtime=json.loads((ROOT/'logs'/'components.json').read_text(encoding='utf-8-sig'))
+        except (OSError,ValueError): runtime={}
+        unirig=runtime.get('unirig',{'ready':False,'message':'Run Open TRELLIS.cmd to check UniRig.'})
     if message := guided_install_failure('unirig', runtime_ready=unirig.get('ready') is True,
                                          runtime_reason=unirig.get('message', '')):
         unirig=dict(ready=False,message=message)
@@ -433,7 +444,12 @@ def installation_observations():
     for profile_id in PROFILE_OPTIONS:
         observe(profile_id, lambda key=profile_id: workflow_capability(key, texture_method='ultratex'), 'available')
     try:
-        cached = json.loads((ROOT/'logs/components.json').read_text(encoding='utf-8-sig')).get('unirig', {})
+        import sys
+        if sys.platform == 'darwin':
+            from mac_unirig import availability
+            cached = availability()
+        else:
+            cached = json.loads((ROOT/'logs/components.json').read_text(encoding='utf-8-sig')).get('unirig', {})
         if type(cached.get('ready')) is bool:
             observations['unirig'] = dict(ready=cached['ready'], reason=cached.get('message', ''))
     except (OSError, ValueError, AttributeError):
@@ -496,6 +512,80 @@ def require_idle():
     if TERRAIN_ACTIVE or (PROCESS is not None and PROCESS.poll() is None):
         raise HTTPException(409,'Wait for the current computation to finish.')
 
+@app.get('/api/jobs/{identifier}/requad/edges')
+def requad_edges(identifier: str):
+    if WORKSPACE_CONFIG:
+        raise HTTPException(404)
+    folder=job_path(identifier)
+    path=folder/'requad-edges.bin'
+    info=job_record(folder)
+    edges=(info.get('result') or {}).get('quad_edges') if info else None
+    if (not info or info['state']!='done' or info['settings'].get('source_kind')!='requad'
+            or type(edges) is not int or edges < 1
+            or path.is_symlink() or not path.is_file()
+            or path.stat().st_size != edges*24):
+        raise HTTPException(404)
+    return FileResponse(path,media_type='application/octet-stream')
+
+
+@app.get('/api/jobs/{identifier}/requad')
+def requad_info(identifier: str):
+    if WORKSPACE_CONFIG or not requad_available():
+        raise HTTPException(404)
+    from requad_worker import inspect_source
+    source = job_path(identifier)
+    try:
+        if (job_record(source) or {}).get('state') != 'done':
+            raise ValueError('Select a completed model.')
+        return inspect_source(rig_input_file(source, 'model.glb'))
+    except (OSError, ValueError, KeyError) as error:
+        return dict(supported=False, reason=str(error) if isinstance(error,ValueError) else 'Cannot read this mesh.')
+
+
+@app.post('/api/jobs/{identifier}/requad',status_code=202)
+async def remesh_quads(identifier: str, request: Request):
+    if WORKSPACE_CONFIG or not requad_available():
+        raise HTTPException(404)
+    from requad_worker import MIN_QUADS, MAX_QUADS
+    payload = await rig_json(request, 1024)
+    if (not isinstance(payload,dict) or set(payload)-{'target_quads','clean_shells'} or 'target_quads' not in payload
+            or type(payload.get('clean_shells',True)) is not bool
+            or type(payload['target_quads']) is not int
+            or not MIN_QUADS <= payload['target_quads'] <= MAX_QUADS):
+        raise HTTPException(400, f'Choose between {MIN_QUADS:,} and {MAX_QUADS:,} quads.')
+    async with LOCK:
+        require_idle()
+        source = job_path(identifier)
+        info = requad_info(identifier)
+        if not info['supported']:
+            raise HTTPException(400, info['reason'])
+        record = job_record(source)
+        name = record['settings']['name']
+        label = record['metadata'].get('display_name') or name
+        target = OUTPUT / uuid.uuid4().hex
+        with TemporaryDirectory(prefix='.requad-',dir=OUTPUT) as temp:
+            staged = Path(temp)/target.name
+            staged.mkdir()
+            await asyncio.to_thread(shutil.copy2,source/'model.glb',staged/'source.glb')
+            if (source/'input.png').is_file() and not (source/'input.png').is_symlink():
+                shutil.copy2(source/'input.png',staged/'input.png')
+            write_json(staged/'metadata.json',dict(display_name=label[:70]+' · ReQuad',
+                       review_state='review',favorite=False,tags=['ReQuad']))
+            write_json(staged/'settings.json',dict(name=name[:48]+'-requad',created=time.time(),
+                       asset_type='imported',source_kind='requad',parent_id=identifier,
+                       preparation=payload,animation_clips=[],height_m=record['settings'].get('height_m',0),
+                       texture_size=record['settings'].get('texture_size',0)))
+            write_json(staged/'status.json',dict(state='queued',stage='Waiting for ReQuad',
+                                                 operation='requad',progress=0))
+            staged.rename(target)
+        try:
+            launch_worker(target,'requad_worker.py')
+        except OSError as exc:
+            write_json(target/'status.json',dict(state='error',stage='ReQuad launch failed',progress=0))
+            raise HTTPException(503,'Could not start ReQuad.') from exc
+        return dict(id=target.name)
+
+
 @app.post('/api/import',status_code=201)
 async def import_model(model: UploadFile=File(...), name: str=Form('')):
     async with LOCK:
@@ -530,6 +620,34 @@ async def import_model(model: UploadFile=File(...), name: str=Form('')):
         write_json(folder/'status.json',dict(state='queued',stage='Importing model',progress=2))
         launch_worker(folder,'import_worker.py')
         return {'id':identifier}
+
+# Optional Desktop shortcut. Only the operator can choose the folder.
+if sys.platform == 'darwin' and not WORKSPACE_CONFIG and os.environ.get('TRELLIS_WORKSHOP_IMPORT_DIR'):
+    from studio_import import latest_workshop_glb
+    import_folder = os.environ['TRELLIS_WORKSHOP_IMPORT_DIR']
+
+    @app.get('/api/import/latest', include_in_schema=False)
+    async def latest_glb():
+        item = await asyncio.to_thread(latest_workshop_glb, import_folder)
+        return {'name':item[0].name, 'revision':item[1]} if item else {}
+
+    @app.post('/api/import/latest/{revision}', status_code=201, include_in_schema=False)
+    async def import_latest_glb(revision: str):
+        item = await asyncio.to_thread(latest_workshop_glb, import_folder)
+        if not item or revision != item[1]:
+            raise HTTPException(409, 'The latest model changed. Reopen Import and choose the model again.')
+        source, _, info = item
+        try:
+            stream = os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb')
+        except OSError as error:
+            raise HTTPException(409, 'The latest GLB is unavailable.') from error
+        with stream:
+            current = os.fstat(stream.fileno())
+            if (not os.path.samestat(info,current) or current.st_size != info.st_size
+                    or current.st_mtime_ns != info.st_mtime_ns):
+                raise HTTPException(409, 'This file changed. Reopen Import and choose it again.')
+            return await import_model(model=UploadFile(filename=source.name, file=stream), name=source.stem[:80])
+
 
 @app.post('/api/jobs/{identifier}/version',status_code=201)
 async def import_version(identifier: str):
@@ -596,7 +714,11 @@ async def rig_model(identifier: str, request: Request):
             raise HTTPException(409, 'Open the original unrigged model to create this rig.')
         if skinned and options.get('landmarks'):
             raise HTTPException(409, 'This model already has a skeleton. Landmark placement requires an unrigged copy.')
-        if not components()['unirig'].get('ready') or not find_blender():
+        rig_status = components()['unirig']
+        if not rig_status.get('ready') or not find_blender():
+            if sys.platform == 'darwin':
+                raise HTTPException(503, rig_status['message'] if not rig_status.get('ready')
+                                    else 'Configure TRELLIS_BLENDER before rigging.')
             raise HTTPException(503, 'UniRig or Blender is unavailable. Run Open TRELLIS.cmd and check its diagnostic log.')
         destination = OUTPUT / uuid.uuid4().hex
         source_settings = record['settings']
@@ -609,6 +731,12 @@ async def rig_model(identifier: str, request: Request):
         with TemporaryDirectory(prefix='.rig-', dir=OUTPUT) as temporary:
             staged = Path(temporary)
             await asyncio.to_thread(shutil.copy2, model, staged / 'source.glb')
+            if not WORKSPACE_CONFIG and source_settings.get('source_kind')=='requad':
+                native = rig_input_file(source, 'model.blend')
+                if not await asyncio.to_thread(trusted_native, native):
+                    raise HTTPException(409, 'Remesh this model locally before rigging its native ReQuad copy.')
+                await asyncio.to_thread(shutil.copy2, native, staged/'requad-source.blend')
+                settings['quads'] = source_settings.get('quads')
             if creature:
                 digest = await asyncio.to_thread(rig_digest, staged / 'source.glb')
                 settings.update(creature_phase='draft', rig_source_sha256=digest)
@@ -733,6 +861,8 @@ def stage_animation_copy(source, record, clips):
     with TemporaryDirectory(prefix='.animation-copy-', dir=OUTPUT) as temporary:
         staged = Path(temporary)
         shutil.copy2(source/'model.glb', staged/'source.glb')
+        if not WORKSPACE_CONFIG and trusted_native(source/'requad-source.blend'):
+            shutil.copy2(source/'requad-source.blend', staged/'requad-source.blend')
         for filename in (*REFERENCE_FILES, 'physics.json', 'lod-manifest.json', 'motion-report.json'):
             if (source/filename).is_file():
                 shutil.copy2(source/filename, staged/filename)
@@ -1603,6 +1733,10 @@ async def create_export(request: Request):
                 path=folder/name
                 if path.is_file():
                     shutil.copy2(path,snapshot/name)
+            if target == 'blender' and not WORKSPACE_CONFIG:
+                native = 'model.blend' if record['settings'].get('source_kind')=='requad' else 'requad-source.blend'
+                if trusted_native(folder/native):
+                    shutil.copy2(folder/native,snapshot/'requad-source.blend')
             for name,key in [('settings.json','settings'),('metadata.json','metadata')]:write_json(snapshot/name,record[key])
             if (folder/'Diagnostics/report.json').is_file():shutil.copy2(folder/'Diagnostics/report.json',snapshot/'diagnostics.json')
         if target=='library':

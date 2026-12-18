@@ -204,6 +204,13 @@ def export_asset(source,destination,target,notify=lambda fraction,stage:None,*,p
         conversion_glb(data,binary,destination/'.conversion.glb')
         (destination/'export-config.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
         command=[str(find_blender()),'--background','--factory-startup','--disable-autoexec','--python-exit-code','1','--python',str(ROOT/'export_blender.py'),'--',str(destination),target]
+        if target == 'blender':
+            from requad_runtime import trusted_native
+            native = source/'requad-source.blend'
+            if not native.is_file() and settings.get('source_kind')=='requad':
+                native = source/'model.blend'
+            if trusted_native(native):
+                command.append(str(native.resolve()))
         subprocess.run(command,stdout=sys.stdout,stderr=subprocess.STDOUT,check=True,timeout=1200)
         (destination/'.conversion.glb').unlink();(destination/'export-config.json').unlink()
         manifest['conversion']=json.loads((destination/'conversion-report.json').read_text(encoding='utf-8'))

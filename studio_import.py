@@ -1,6 +1,6 @@
 """Local model import; original files are retained beside a portable GLB."""
 from pathlib import Path
-import json, os, re, shutil, struct
+import json, os, re, shutil, struct, sys
 
 FORMATS = ('.glb', '.fbx', '.obj', '.stl', '.ply')
 MAX_BYTES = 500 * 1024 * 1024
@@ -36,6 +36,11 @@ def find_blender():
     on_path = shutil.which('blender.exe' if os.name == 'nt' else 'blender')
     if on_path:
         return Path(on_path)
+    if sys.platform == 'darwin':
+        for directory in (Path('/Applications'), Path.home() / 'Applications'):
+            blender = directory / 'Blender.app/Contents/MacOS/Blender'
+            if blender.is_file() and os.access(blender, os.X_OK):
+                return blender
     if os.name != 'nt':
         bundled = runtime.parent.parent / '.tools/blender/blender'
         return bundled if bundled.is_file() else None
@@ -104,7 +109,7 @@ def reduction_mesh_info(path):
 
 def copy_version(source, destination):
     """A new version of an imported model preserves its source, rig and clips."""
-    for filename in ('model.glb', 'model.blend', 'model.stl', 'print-report.json', 'input.png', 'result.json', 'physics.json', 'lod-manifest.json', 'motion-report.json', 'presentation.json'):
+    for filename in ('model.glb', 'model.blend', 'requad-source.blend', 'requad-edges.bin', 'model.stl', 'print-report.json', 'input.png', 'result.json', 'physics.json', 'lod-manifest.json', 'motion-report.json', 'presentation.json'):
         if (source/filename).is_file(): shutil.copy2(source/filename, destination/filename)
     for dirname in ('LODs', 'Collisions', 'Presentation'):
         if (source/dirname).is_dir(): shutil.copytree(source/dirname, destination/dirname)
@@ -149,3 +154,32 @@ def blender_animation_source(source, destination):
         aliases[alias] = name
     rewrite_animation_names(source, destination, {name: alias for alias, name in aliases.items()})
     return aliases
+
+
+def latest_workshop_glb(directory):
+    """Offer one local GLB from an explicitly configured output directory."""
+    if not directory or not Path(directory).is_absolute():
+        return None
+    import hashlib
+    import stat
+
+    newest = None
+    try:
+        for path in Path(directory).iterdir():
+            if path.name.startswith('.') or path.suffix.lower() != '.glb':
+                continue
+            try:
+                info = path.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode) and 20 < info.st_size <= MAX_BYTES:
+                item = (info.st_mtime_ns, path, info)
+                if newest is None or item[:2] > newest[:2]:
+                    newest = item
+    except OSError:
+        return None
+    if newest is None:
+        return None
+    _, path, info = newest
+    key = (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return path, hashlib.sha256(repr(key).encode()).hexdigest(), info

@@ -1,4 +1,4 @@
-"""Resumable Windows and Linux installation. Uses only the standard library until venvs exist."""
+"""Windows and Linux installation, plus Workshop on Apple silicon. Uses only the standard library until venvs exist."""
 from pathlib import Path,PurePosixPath
 import argparse,hashlib,json,os,platform,shutil,subprocess,sys,tempfile,time,urllib.request,zipfile
 import re
@@ -472,7 +472,7 @@ print('PyMeshLab 2025.7.post1: CPU reduction check passed; no generation models 
 if find_blender():
     print('Blender detected for game-copy UV and PBR baking. Validate a small model before production.')
 else:
-    print('Workshop ready without Blender. Baked game copies require Blender 5.2 LTS: install it separately, or set TRELLIS_BLENDER to blender.exe, then reopen Studio.')
+    print('Workshop ready without Blender. Baked game copies require Blender 5.2 LTS: install it separately, or set TRELLIS_BLENDER to its executable, then reopen Studio.')
 """
 
 
@@ -622,6 +622,15 @@ def install_native_packages(uv, python, plan, plan_id):
     run(uv,'pip','install','--python',python,'--no-deps',*wheel_paths)
 
 
+def check_platform(workshop_only):
+    machine = platform.machine().lower()
+    if sys.platform == 'darwin':
+        if machine != 'arm64' or not workshop_only:
+            raise RuntimeError('On Apple silicon use a native arm64 Python and --workshop-only. See INSTALLATION.md.')
+    elif not (WINDOWS or sys.platform.startswith('linux')) or machine not in ('amd64','x86_64'):
+        raise RuntimeError('Use Windows or Linux x64, or Workshop on Apple silicon. See INSTALLATION.md.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--uv',type=Path);parser.add_argument('--skip-rig',action='store_true')
@@ -651,7 +660,7 @@ def main():
         elif not (args.skip_rig or args.workshop_only or args.rig_only):groups.add('rig')
         assets=[entry for entry in manifest['assets'] if entry['group'] in groups] if not args.workshop_only else []
         print(json.dumps(dict(sources=manifest['sources'],downloads=len(assets),download_bytes=sum(a['bytes'] for a in assets),rig='rig' in groups and not args.workshop_only,personal_data_included=False),indent=2));return
-    if not (WINDOWS or sys.platform.startswith('linux')) or platform.machine().lower() not in ('amd64','x86_64'):raise RuntimeError('This installer targets 64-bit Windows or Linux. See INSTALLATION.md.')
+    check_platform(args.workshop_only)
     if args.rig_only:
         if args.verify_only:verify_rig(distribution)
         else:install_rig(manifest,distribution)
@@ -661,7 +670,10 @@ def main():
         # A default install skips UniRig on GPUs without a rig plan; verify the same installation.
         if rig and not rig_supported(detect_windows_package_plan(ROOT)[0],ROOT):rig=False
         verify(rig,args.workshop_only);return
-    if not args.uv or not args.uv.is_file():raise RuntimeError('Run Install TRELLIS Studio.cmd to provision uv/Python first.')
+    if not args.uv or not args.uv.is_file():
+        if sys.platform == 'darwin':
+            raise RuntimeError('Pass the path to uv with --uv. See the Apple silicon section in INSTALLATION.md.')
+        raise RuntimeError('Run Install TRELLIS Studio.cmd to provision uv/Python first.')
     os.environ['UV_LINK_MODE'] = 'copy'
     if not bundled_web():
         for tool in ('node',NPM):

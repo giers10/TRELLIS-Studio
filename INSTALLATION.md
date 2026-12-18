@@ -4,9 +4,47 @@ Using or building the unsigned Windows Setup? See the
 [Windows installer guide](docs/WINDOWS_SETUP.md). The instructions below apply
 to the source installation.
 
-This guide targets **Windows x64**. TRELLIS generation runs in native Windows Python;
+The full generation setup below targets **Windows x64**. TRELLIS generation runs in native Windows Python;
 UniRig runs in a separate **WSL2 Ubuntu 22.04** environment. Blender is used in private
 background processes for conversion and preparation. The web interface is local.
+
+## Apple silicon Workshop preview
+
+For local mesh preparation on macOS, install native arm64 Python 3.11,
+[uv](https://docs.astral.sh/uv/), Node.js and npm. From a source checkout run
+
+```sh
+python3 installer/setup.py --workshop-only --uv "$(command -v uv)"
+python3 installer/setup.py --workshop-only --verify-only
+.venv/bin/python app.py
+```
+
+Open [the local Workshop](http://127.0.0.1:7860). Import a GLB from **My models**.
+The Workshop installer creates two Python environments, installs web assets
+and checks CPU mesh reduction. This preview does not install GPU generation,
+AI models or rigging. For the optional motion files, run
+`python3 installer/setup.py --animations-only`.
+
+Blender 5.2 LTS enables conversion and Blender-dependent steps. Workshop checks
+the usual Applications locations for Blender and Chromium-based browsers
+used for Collection thumbnails. For custom paths, set `TRELLIS_BLENDER`
+or `TRELLIS_PREVIEW_BROWSER` to an executable before launch.
+
+Optionally set `TRELLIS_WORKSHOP_IMPORT_DIR` to the absolute path of a dedicated
+output folder before starting the process. The import dialog will offer to copy
+the most recently modified GLB in that folder. This is off by default. It runs
+only in macOS Desktop and does not monitor the folder in the background.
+
+### Optional Dock launcher
+
+With the Xcode command line tools on macOS 13 or later, run
+`installer/macos/build.sh` after installing Workshop. Open the locally built
+`installer/macos/TRELLIS Workshop.app` or copy it to Applications.
+It runs this checkout on loopback port 17865 and opens the default browser.
+Keep the checkout in place and rebuild the launcher if you move it.
+The app contains your checkout path and is ad-hoc signed for local use.
+Quit from the Dock after jobs finish. The launcher leaves independently
+started servers running. **Show Log in Finder** opens the startup log.
 
 ## Prerequisites
 
@@ -161,6 +199,9 @@ detected automatically; for a portable installation, set `TRELLIS_BLENDER` to
 the full `blender.exe` path before starting Studio or Server. Workshop remains
 usable without Blender and explains which preparation operations need it.
 
+Desktop users can optionally configure [ReQuad for editable quad topology](docs/REQUAD.md).
+This separate Blender extension is only needed for **Prepare → ReQuad**.
+
 For an existing source installation, close Studio/Server and refresh only the
 Workshop dependencies without downloading AI models:
 
@@ -243,6 +284,10 @@ Keep the subject's pose, framing and scale consistent. The earlier Pixal3D Comfy
 
 Choose the profile before adding images in Create. Multi-view profiles offer **Generate views** from the front reference, followed by a review where you select candidates to apply. Profiles requiring clay offer **Generate clay** and a colour/clay comparison. Both tools reuse native UltraTex's FLUX checkpoints. Windows Setup prepares their native image-editing runtime for selected Direct3D profiles. A Direct3D-only install already shares the FLUX backbone and VAE, but Setup must add the pinned Qwen3 Q4 text encoder if absent (4.68 GiB); Direct3D materials use Q6. Existing native UltraTex installations reuse all three files. On an existing installation, use Components or repair for the selected profile if unavailable. The image buttons do not install dependencies or download weights. Check inferred details before starting 3D. [Clay workflow](docs/IMAGE_CLAY.md) · [Generated views](docs/IMAGE_VIEWS.md) · [All twelve profiles and engine requirements](docs/NATIVE_PROFILES.md)
 
+## Apple silicon rigging
+
+For an existing Workshop installation on macOS, see [Optional UniRig CPU rigging](docs/UNIRIG_MAC.md) for a separate offline runtime and local Blender export.
+
 ## Linux (native, NVIDIA)
 
 This section covers a source installation on **Ubuntu 24.04 x86_64** with an NVIDIA GPU, without WSL. UniRig rigging runs natively on Linux.
@@ -312,6 +357,20 @@ HTTP MCP bridge is independent and can remain available for discovery; asset too
 need the API to be running. STDIO MCP connections are owned by their client process.
 A bridge left running from a different version needs a manual restart; the launcher
 does not forcibly kill an unrelated port owner. See [MCP setup](docs/MCP.md).
+
+## Collection previews
+
+Studio renders missing textured and clay thumbnails while the host is idle.
+The default renderer uses Edge, Chrome or Chromium. On a host without a
+compatible browser, set `TRELLIS_PREVIEW_RENDERER=blender` in the environment
+of the Studio backend and restart it. Use Blender 5.2 LTS. Set
+`TRELLIS_BLENDER` to the executable if Studio cannot find it.
+
+Blender runs in a separate offline process using Cycles on the CPU. Materials
+and lighting can look different from the interactive viewer. Existing cached
+pairs remain available when switching renderers. If Blender is unavailable,
+uncached cards keep their reference image. Unset `TRELLIS_PREVIEW_RENDERER`
+and restart Studio to return to the default renderer.
 
 ## Troubleshooting
 
