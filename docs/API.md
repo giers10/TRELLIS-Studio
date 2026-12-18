@@ -144,13 +144,17 @@ the model keeps its previous published clip set until the transaction succeeds. 
 cancelled or interrupted edit leaves that model available. If another operation changes
 the source GLB before publication, the edit is rejected and can be requested again.
 
-When `/status` advertises `automatic_rig`, send `{"automatic":true}` alone to
+When `/status` lists `automatic_rig` in `features`, check `automatic_rig.available`.
+If false, `automatic_rig.reason` names the missing dependencies (UniRig, Blender or both).
+When available, send `{"automatic":true}` alone to
 `POST /models/{id}/rig` to predict a skeleton and skin weights on an unskinned
 copy. The job preserves source placement and scale. Supplying setup options in
 the same request is invalid. An existing skin returns HTTP 409.
 A completed job includes `result.rig_verification` with the number of joints,
 primitives and vertex records checked. Inspect `result.rig_warning` when present.
-An empty `humanoid_mapping` means the rig has no confirmed humanoid match.
+For a new automatic rig, an empty `humanoid_mapping` means the rig has no
+confirmed humanoid match. Standard motions remain available on older UniRig
+jobs without a saved mapping. Blender checks the skeleton when adding a motion.
 A recognized creature can include `result.creature_family`.
 
 For guided setup, `POST /models/{id}/rig` accepts `rotation`, `height_m`, `offset_m` and an optional

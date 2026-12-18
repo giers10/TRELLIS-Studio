@@ -403,6 +403,7 @@ def status():
                 generation_methods=generation_methods, create_master_finishing=create_master_finishing_capabilities(),
                 requad=not WORKSPACE_CONFIG and requad_available(),
                 detail_texturing=detail_texturing_capability(),
+                automatic_rig=rig_capability(),
                 multiview_texture_refinement=multiview_texture_capability(),
                 ultratex_texture_refinement=ultratex_texture_capability(),
                 texture_methods=dict(trellis=dict(available=True, reason=''),
@@ -419,13 +420,31 @@ def components():
     else:
         try: runtime=json.loads((ROOT/'logs'/'components.json').read_text(encoding='utf-8-sig'))
         except (OSError,ValueError): runtime={}
-        unirig=runtime.get('unirig',{'ready':False,'message':'Run Open TRELLIS.cmd to check UniRig.'})
+        unirig = runtime.get('unirig') if isinstance(runtime, dict) else None
+        if not isinstance(unirig, dict):
+            unirig = dict(ready=False, message='Run Open TRELLIS.cmd to check UniRig.')
     if message := guided_install_failure('unirig', runtime_ready=unirig.get('ready') is True,
                                          runtime_reason=unirig.get('message', '')):
         unirig=dict(ready=False,message=message)
     return dict(blender=blender, import_formats=list(FORMATS) if blender and not WORKSPACE_CONFIG else ['.glb'], max_import_bytes=MAX_BYTES,
                 unirig=unirig,
                 rig_pilot=(RIG_PILOT/'tira_animated.glb').is_file())
+
+def rig_capability():
+    installed = components()
+    problems = []
+    if installed['unirig'].get('ready') is not True:
+        problems.append('UniRig is not ready.')
+        if sys.platform == 'darwin' and installed['unirig'].get('message'):
+            problems.append(installed['unirig']['message'])
+    if not installed['blender']:
+        problems.append('Blender is not ready.')
+        if sys.platform == 'darwin':
+            problems.append('Configure TRELLIS_BLENDER before rigging.')
+    if problems and os.name == 'nt':
+        problems.append('Run Open TRELLIS.cmd and check its diagnostic log.')
+    return dict(available=not problems, reason=' '.join(problems))
+
 
 def installation_observations():
     """Current lightweight capabilities; no model loads, CUDA probes or receipt writes."""
@@ -714,12 +733,9 @@ async def rig_model(identifier: str, request: Request):
             raise HTTPException(409, 'Open the original unrigged model to create this rig.')
         if skinned and options.get('landmarks'):
             raise HTTPException(409, 'This model already has a skeleton. Landmark placement requires an unrigged copy.')
-        rig_status = components()['unirig']
-        if not rig_status.get('ready') or not find_blender():
-            if sys.platform == 'darwin':
-                raise HTTPException(503, rig_status['message'] if not rig_status.get('ready')
-                                    else 'Configure TRELLIS_BLENDER before rigging.')
-            raise HTTPException(503, 'UniRig or Blender is unavailable. Run Open TRELLIS.cmd and check its diagnostic log.')
+        capability = rig_capability()
+        if not capability['available']:
+            raise HTTPException(503, capability['reason'])
         destination = OUTPUT / uuid.uuid4().hex
         source_settings = record['settings']
         label = record['metadata'].get('display_name') or source_settings['name']
@@ -981,7 +997,13 @@ async def prepare_animations(identifier, request, linked=False, remove=False):
         else:
             if not glb.get('skins'):
                 raise HTTPException(409, 'Add a rig to the model first.')
-            if result.get('rigged') and not result.get('humanoid_mapping'):
+            # Older UniRig jobs can infer their mapping when Blender adds the first motion.
+            settings = record['settings']
+            options = settings.get('rig_options') or {}
+            can_infer = (settings.get('source_kind') == 'unirig' and options.get('automatic') is not True
+                         and options.get('mode') != 'creature' and not result.get('creature_rig')
+                         and (result.get('creature_family') or {}).get('status') != 'detected')
+            if result.get('rigged') and not result.get('humanoid_mapping') and not can_infer:
                 raise HTTPException(422, 'This skeleton could not be identified as humanoid. Standard humanoid motions do not fit this character.')
             clips = [clip for clip in clips if clip['id'] not in selected] + list(selected.values())
         if not find_blender():raise HTTPException(503,'Blender is unavailable.')
